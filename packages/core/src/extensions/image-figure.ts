@@ -21,6 +21,21 @@ const JUSTIFY: Record<string, string> = {
 };
 
 /**
+ * Mirror `content.css`'s alignment on the editing node view.
+ *
+ * The published page floats left/right figures so prose wraps around them; a
+ * block-only node view in the editor would show a different layout from the one
+ * the author is about to publish. Center and unknown values stay block-level.
+ */
+function alignContainer(container: HTMLElement, align: string | null): void {
+  container.style.justifyContent = align ? (JUSTIFY[align] ?? 'flex-start') : '';
+  const floated = align === 'left' || align === 'right';
+  container.style.cssFloat = floated ? align : '';
+  container.style.margin =
+    align === 'left' ? '0 1em 0.6em 0' : align === 'right' ? '0 0 0.6em 1em' : '';
+}
+
+/**
  * Image with alignment, caption and 8-anchor drag resizing.
  *
  * Alignment and caption are not plain attributes: they are folded into a
@@ -165,9 +180,7 @@ export const ImageFigure = Image.extend({
           if (updatedNode.type !== node.type) return false;
           liveNode = updatedNode;
           const container = nodeView.dom as HTMLElement;
-          container.style.justifyContent = updatedNode.attrs.align
-            ? (JUSTIFY[updatedNode.attrs.align] ?? 'flex-start')
-            : '';
+          alignContainer(container, updatedNode.attrs.align as string | null);
           const nextSrc = updatedNode.attrs.src;
           if (
             typeof nextSrc === 'string' &&
@@ -223,9 +236,7 @@ export const ImageFigure = Image.extend({
         destroy();
       };
 
-      container.style.justifyContent = node.attrs.align
-        ? (JUSTIFY[node.attrs.align] ?? 'flex-start')
-        : '';
+      alignContainer(container, node.attrs.align as string | null);
 
       // The resize wrapper lays its children out in a row; letting it wrap and
       // giving the caption a full-width basis drops it onto its own line under

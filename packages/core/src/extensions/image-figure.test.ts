@@ -339,6 +339,23 @@ describe('ImageFigure resize node view', () => {
     // An alignment written by hand into the HTML need not be one we know.
     expect(container(makeEditor('<img src="/a.png" data-align="middle">'))?.style.justifyContent) //
       .toBe('flex-start');
+
+    // Left/right also float, so prose wraps the same way it will once published.
+    expect(container(makeEditor('<img src="/a.png" data-align="left">'))?.style.cssFloat).toBe(
+      'left'
+    );
+    expect(container(makeEditor('<img src="/a.png" data-align="left">'))?.style.margin).toBe(
+      '0px 1em 0.6em 0px'
+    );
+    expect(container(makeEditor('<img src="/a.png" data-align="right">'))?.style.cssFloat).toBe(
+      'right'
+    );
+    expect(container(makeEditor('<img src="/a.png" data-align="center">'))?.style.cssFloat).toBe(
+      ''
+    );
+    expect(container(makeEditor('<img src="/a.png" data-align="middle">'))?.style.cssFloat).toBe(
+      ''
+    );
   });
 
   it('follows an attribute update without waiting for a re-render', () => {
@@ -359,6 +376,8 @@ describe('ImageFigure resize node view', () => {
     expect(figcaption(editor)?.textContent).toBe('新说明');
     expect(figcaption(editor)?.style.display).toBe('');
     expect(container(editor)?.style.justifyContent).toBe('flex-end');
+    expect(container(editor)?.style.cssFloat).toBe('right');
+    expect(container(editor)?.style.margin).toBe('0px 0px 0.6em 1em');
   });
 
   it('clears the chrome again when the attributes are taken back off', () => {
@@ -376,6 +395,8 @@ describe('ImageFigure resize node view', () => {
 
     expect(figcaption(editor)?.style.display).toBe('none');
     expect(container(editor)?.style.justifyContent).toBe('');
+    expect(container(editor)?.style.cssFloat).toBe('');
+    expect(container(editor)?.style.margin).toBe('');
     expect(image(editor)?.style.width).toBe('');
     expect(image(editor)?.style.height).toBe('');
   });
