@@ -173,9 +173,22 @@ export function createUltraKitWithLowlight(
   const ai = options.ai;
   const slash = ai?.slash;
   if (slash?.render && slash.enabled !== false) {
+    // A feature that is not registered also has no command behind its palette
+    // entry, and Tiptap's chain throws on an unknown command rather than skipping
+    // it. Filter the built-in catalogue so `features` stays a complete switch;
+    // a host that supplies its own `items` owns the same responsibility.
+    const defaultSlashItems =
+      features.table && features.columns && features.codeBlock
+        ? DEFAULT_SLASH_ITEMS
+        : DEFAULT_SLASH_ITEMS.filter((item) => {
+            if (item.key === 'table') return features.table;
+            if (item.key === 'columns') return features.columns;
+            if (item.key === 'codeBlock') return features.codeBlock;
+            return true;
+          });
     extensions.push(
       SlashCommand.configure({
-        items: slash.items ?? DEFAULT_SLASH_ITEMS,
+        items: slash.items ?? defaultSlashItems,
         enabled: slash.enabled ?? true,
         onAI: slash.onAI ?? (() => {}),
         labelOf: slash.labelOf ?? ((item) => t()(item.labelKey)),

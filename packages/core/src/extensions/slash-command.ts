@@ -192,7 +192,11 @@ export const SlashCommand = Extension.create<SlashCommandOptions>({
         pluginKey: slashCommandKey,
         allowSpaces: false,
         startOfLine: false,
-        allow: () => resolveToggle(options.enabled),
+        // A `/` inside code is a literal — division, a regex, a path or a comment —
+        // not a command invocation. Opening the palette there would let an Enter
+        // press turn the whole block into a heading.
+        allow: ({ state }) =>
+          resolveToggle(options.enabled) && !state.selection.$from.parent.type.spec.code,
 
         items: ({ query }) => {
           const items = typeof options.items === 'function' ? options.items() : options.items;

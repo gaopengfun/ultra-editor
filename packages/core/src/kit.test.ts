@@ -39,6 +39,9 @@ const stubProvider: AIProvider = {
   }
 };
 
+const slashKeys = (options: SlashCommandOptions) =>
+  (typeof options.items === 'function' ? options.items() : options.items).map((item) => item.key);
+
 let editor: Editor;
 
 beforeEach(() => {
@@ -416,6 +419,28 @@ describe('slash palette wiring', () => {
 
     expect(options.items).toBe(DEFAULT_SLASH_ITEMS);
     expect(() => options.onAI('continue')).not.toThrow();
+  });
+
+  // Every built-in entry must correspond to a command the kit actually registered;
+  // Tiptap throws on an unknown command instead of ignoring it.
+  it.each([
+    ['table', { table: false }],
+    ['columns', { columns: false }],
+    ['codeBlock', { codeBlock: false }]
+  ] as const)('hides /%s when its feature is disabled', (item, features) => {
+    const options = slashOptionsOf({ features, ai: { slash: { render: () => ({}) } } });
+
+    expect(slashKeys(options)).not.toContain(item);
+    expect(slashKeys(options).length).toBeGreaterThan(0);
+  });
+
+  it('keeps the built-in catalogue untouched when every feature is enabled', () => {
+    const options = slashOptionsOf({
+      features: { table: true, columns: true, codeBlock: true },
+      ai: { slash: { render: () => ({}) } }
+    });
+
+    expect(options.items).toBe(DEFAULT_SLASH_ITEMS);
   });
 
   it('keeps every host-supplied item, hook and resolver', () => {

@@ -38,14 +38,14 @@ function pick(key: string, ai: SlashContext['ai'] = () => {}) {
  * Drives the real Suggestion plugin. The renderer is the only way into `items()`
  * and `command()` — core hands both to the adapter and never calls them itself.
  */
-function palette(config: { hasAI?: boolean; onAI?: SlashContext['ai'] } = {}) {
+function palette(config: { hasAI?: boolean; onAI?: SlashContext['ai'] } = {}, content = '<p></p>') {
   let latest: SuggestionProps<SlashItem> | null = null;
   const capture = (props: SuggestionProps<SlashItem>) => {
     latest = props;
   };
 
   const editor = mount(
-    '<p></p>',
+    content,
     createUltraKit({
       ai: {
         slash: {
@@ -59,6 +59,7 @@ function palette(config: { hasAI?: boolean; onAI?: SlashContext['ai'] } = {}) {
 
   return {
     editor,
+    opened: () => latest !== null,
     props: () => {
       if (!latest) throw new Error('the palette never opened');
       return latest;
@@ -105,6 +106,16 @@ describe('slash command defaults', () => {
 });
 
 describe('slash item filtering', () => {
+  it('never opens inside a code block — a slash there is literal', async () => {
+    const ui = palette({}, '<pre><code></code></pre>');
+    ui.editor.commands.setTextSelection(1);
+    await ui.type('/h1');
+
+    // Typing in a code block must not offer commands that would restructure it.
+    expect(ui.opened()).toBe(false);
+    expect(ui.editor.getText()).toContain('/h1');
+  });
+
   it('hides AI entries when there is no provider', async () => {
     const ui = palette();
     await ui.type('/');
