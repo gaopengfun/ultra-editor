@@ -116,3 +116,32 @@ export function contrastText(color: string): string {
   const onLight = contrastRatio(background, INK_LIGHT_LUMINANCE);
   return onDark > onLight ? INK_DARK : INK_LIGHT;
 }
+
+/** Values that describe "no background", not a colour that can be measured. */
+const UNPAINTABLE = /^(?:transparent|inherit|initial|unset|revert|revert-layer|currentcolor)$/i;
+
+function alphaOf(color: string): number {
+  const match = /^rgba?\((.*)\)$/i.exec(color.trim());
+  if (!match) return 1;
+  const parts = match[1].split(/[,\s/]+/).filter(Boolean);
+  if (parts.length < 4) return 1;
+  const value = parts[3];
+  return value.endsWith('%') ? Number(value.slice(0, -1)) / 100 : Number(value);
+}
+
+/**
+ * Ink to derive for a background, or null when the background cannot be measured.
+ *
+ * `contrastText` deliberately answers white for anything it cannot parse, which
+ * is fine for a caller that only has a colour. A table cell is different: the
+ * background arrives from arbitrary imported HTML, and a named or transparent
+ * fill would turn that fallback into invisible white text that gets persisted.
+ * Those cases get no derived colour at all, leaving the theme's own text colour.
+ */
+export function readableInk(color: string): string | null {
+  const value = color.trim();
+  if (!value || UNPAINTABLE.test(value)) return null;
+  if (!parseColor(value)) return null;
+  const alpha = alphaOf(value);
+  return Number.isFinite(alpha) && alpha > 0 ? contrastText(value) : null;
+}

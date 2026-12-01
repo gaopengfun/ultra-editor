@@ -1,5 +1,5 @@
 import { TableCell, TableHeader } from '@tiptap/extension-table';
-import { contrastText } from '../utils/color';
+import { readableInk } from '../utils/color';
 
 /**
  * Background colour on cells, serialised as inline style so it survives into
@@ -14,7 +14,12 @@ function backgroundAttribute() {
       renderHTML: (attributes: Record<string, unknown>) => {
         const background = attributes.backgroundColor as string | null;
         if (!background) return {};
-        return { style: `background-color: ${background}; color: ${contrastText(background)}` };
+        const ink = readableInk(background);
+        // An unmeasurable fill (transparent, a named colour, a CSS variable) gets
+        // no derived colour: guessing white is what made imported cells vanish.
+        return ink
+          ? { style: `background-color: ${background}; color: ${ink}` }
+          : { style: `background-color: ${background}` };
       }
     }
   };

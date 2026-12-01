@@ -81,6 +81,21 @@ describe('table cell background', () => {
     expect(html).toContain('background-color: rgb(254, 240, 138); color: rgb(31, 41, 55)');
   });
 
+  it('leaves the text colour to the theme when the fill cannot be measured', () => {
+    editor.commands.setContent(
+      '<table><tbody>' +
+        '<tr><td style="background-color: transparent"><p>透明</p></td></tr>' +
+        '<tr><td style="background-color: yellow"><p>命名色</p></td></tr>' +
+        '<tr><td style="background-color: rgba(0, 0, 0, 0)"><p>零透明度</p></td></tr>' +
+        '</tbody></table>'
+    );
+
+    const html = editor.getHTML();
+    expect(html).toContain('background-color: transparent');
+    expect(html).toContain('background-color: yellow');
+    expect(html).not.toContain('; color:');
+  });
+
   it('leaves an unstyled pasted cell uncoloured', () => {
     editor.commands.setContent('<table><tbody><tr><td><p>身</p></td></tr></tbody></table>');
 
