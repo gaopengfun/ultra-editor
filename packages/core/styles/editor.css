@@ -171,10 +171,10 @@
 }
 
 .ue-popover__panel {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  z-index: 40;
+  /* Viewport-relative so an ancestor's `overflow: hidden` cannot clip it; the
+     component clamps it with useFloating. */
+  position: fixed;
+  z-index: 3000;
   padding: 10px;
   background: var(--ue-surface);
   border: 1px solid var(--ue-border);

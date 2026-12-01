@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { nextTick } from 'vue';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import UeGridPicker from './UeGridPicker.vue';
+
+/** The outside-click binding is one animation frame late on purpose. */
+async function settle() {
+  await nextTick();
+  await nextTick();
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+}
 
 let wrapper: VueWrapper;
 
@@ -155,6 +163,7 @@ describe('UeGridPicker', () => {
   it('closes on a mousedown outside itself but survives one inside the panel', async () => {
     render({ rows: 2, cols: 2 });
     await trigger().trigger('click');
+    await settle();
 
     wrapper.get('.ue-grid').element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     await wrapper.vm.$nextTick();
