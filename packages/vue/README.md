@@ -5,8 +5,11 @@
 > **⚠️ 尚未发布到 npm。** 下面的命令要等首次发布之后才可用。
 
 ```bash
-pnpm add @ultra-editor/vue
+pnpm add @ultra-editor/vue @ultra-editor/core
 ```
+
+样式与 provider 子路径由 `@ultra-editor/core` 提供。pnpm 默认不会把传递依赖链接到项目根，
+所以即使 vue 依赖 core，也要把它列为直接依赖，下面的 `@ultra-editor/core/styles.css` 才能解析。
 
 ```vue
 <script setup lang="ts">
