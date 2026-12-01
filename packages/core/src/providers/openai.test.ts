@@ -75,10 +75,13 @@ describe('createOpenAIProvider', () => {
       baseURL: 'https://proxy.test/v1/',
       model: 'gpt-x'
     });
-    await collect(provider.stream(request, signal()));
+    const controller = new AbortController();
+    await collect(provider.stream(request, controller.signal));
 
     expect(captured?.url).toBe('https://proxy.test/v1/chat/completions');
     expect(captured?.init.method).toBe('POST');
+    // The stop button is only honest if the caller's signal reaches fetch.
+    expect(captured?.init.signal).toBe(controller.signal);
     const headers = captured?.init.headers as Record<string, string>;
     expect(headers.Authorization).toBe('Bearer secret');
     const body = JSON.parse(captured?.init.body as string);
