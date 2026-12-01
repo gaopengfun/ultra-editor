@@ -1,5 +1,5 @@
 import { TableRow } from '@tiptap/extension-table';
-import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Plugin, PluginKey, type EditorState } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { EditorView } from '@tiptap/pm/view';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
@@ -7,14 +7,24 @@ import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 const MIN_ROW_HEIGHT = 24;
 const GRAB_ZONE = 5;
 
-const rowResizeKey = new PluginKey<{ activeRow: number | null }>('ueTableRowResizing');
+interface RowResizeState {
+  activeRow: number | null;
+  /** Height previewed during a drag. Never written to the document until drop. */
+  previewHeight: number | null;
+}
+
+interface RowResizeMeta {
+  activeRow: number | null;
+  previewHeight?: number | null;
+}
+
+const rowResizeKey = new PluginKey<RowResizeState>('ueTableRowResizing');
 
 type Drag = {
   row: HTMLTableRowElement;
   rowPos: number;
   startY: number;
   startHeight: number;
-  initialHeight: string;
 } | null;
 
 /** Is the pointer within grabbing distance of a row's bottom edge? */
@@ -51,12 +61,24 @@ function rowBorderAt(view: EditorView, event: MouseEvent) {
  * cell's bottom edge. Anchoring to cells (not the row) means the bar tracks the
  * row height live during the drag — same trick ProseMirror's column handle uses.
  */
-function rowDecorations(doc: ProseMirrorNode, activeRow: number | null): DecorationSet {
+function rowDecorations(doc: ProseMirrorNode, state: RowResizeState): DecorationSet {
+  const { activeRow, previewHeight } = state;
   if (activeRow == null) return DecorationSet.empty;
   const rowNode = doc.nodeAt(activeRow);
   if (!rowNode || rowNode.type.name !== 'tableRow') return DecorationSet.empty;
 
   const decorations: Decoration[] = [];
+  // Styling the row through a decoration, rather than writing to its DOM node
+  // directly, keeps ProseMirror's MutationObserver from treating every drag
+  // frame as an out-of-band edit and rebuilding the row (which used to detach
+  // `drag.row` after the first mousemove).
+  if (previewHeight != null) {
+    decorations.push(
+      Decoration.node(activeRow, activeRow + rowNode.nodeSize, {
+        style: `height: ${previewHeight}px`
+      })
+    );
+  }
   let offset = activeRow + 1;
   rowNode.forEach((cell) => {
     decorations.push(
@@ -67,13 +89,17 @@ function rowDecorations(doc: ProseMirrorNode, activeRow: number | null): Decorat
   return DecorationSet.create(doc, decorations);
 }
 
+/** `getState` is typed as possibly absent; this plugin's `init()` always supplies it. */
+const rowState = (state: EditorState): RowResizeState =>
+  rowResizeKey.getState(state) as RowResizeState;
+
 function rowResizingPlugin() {
   let dragging: Drag = null;
   // Tracked so an editor destroyed mid-drag can take its document listeners with
   // it — otherwise they outlive the view and fire against a dead one.
-  let endDrag: (() => void) | null = null;
+  let endDrag: ((clearPreview?: boolean) => void) | null = null;
 
-  return new Plugin<{ activeRow: number | null }>({
+  return new Plugin<RowResizeState>({
     key: rowResizeKey,
 
     view(editorView) {
@@ -83,31 +109,33 @@ function rowResizingPlugin() {
           endDrag?.();
           view.dom.style.cursor = '';
           view.dom.classList.remove('ue-row-resizing');
-          if ((rowResizeKey.getState(view.state)?.activeRow ?? null) != null) {
-            view.dispatch(view.state.tr.setMeta(rowResizeKey, null));
-          }
         },
         destroy() {
-          endDrag?.();
+          // The view is going away, so there is nothing left to dispatch into.
+          endDrag?.(false);
           editorView.dom.style.cursor = '';
           editorView.dom.classList.remove('ue-row-resizing');
         }
       };
     },
     state: {
-      init: () => ({ activeRow: null }),
+      init: () => ({ activeRow: null, previewHeight: null }),
       apply(tr, current) {
-        const meta = tr.getMeta(rowResizeKey) as number | null | undefined;
-        if (meta !== undefined) return { activeRow: meta };
+        const meta = tr.getMeta(rowResizeKey) as RowResizeMeta | null | undefined;
+        if (meta === null) return { activeRow: null, previewHeight: null };
+        if (meta !== undefined) {
+          // A hover update carries no height; it must not leave a stale preview.
+          return { activeRow: meta.activeRow, previewHeight: meta.previewHeight ?? null };
+        }
         if (current.activeRow != null && tr.docChanged) {
-          return { activeRow: tr.mapping.map(current.activeRow) };
+          return { activeRow: tr.mapping.map(current.activeRow), previewHeight: null };
         }
         return current;
       }
     },
     props: {
       decorations(state) {
-        return rowDecorations(state.doc, rowResizeKey.getState(state)?.activeRow ?? null);
+        return rowDecorations(state.doc, rowState(state));
       },
       handleDOMEvents: {
         mousemove(view, event) {
@@ -118,15 +146,17 @@ function rowResizingPlugin() {
           if (dragging) return false;
           const info = rowBorderAt(view, event);
           view.dom.style.cursor = info ? 'row-resize' : '';
-          const current = rowResizeKey.getState(view.state)?.activeRow ?? null;
+          const current = rowState(view.state).activeRow;
           const next = info ? info.rowPos : null;
-          if (next !== current) view.dispatch(view.state.tr.setMeta(rowResizeKey, next));
+          if (next !== current) {
+            view.dispatch(view.state.tr.setMeta(rowResizeKey, { activeRow: next }));
+          }
           return false;
         },
 
         mouseleave(view) {
           if (dragging) return false;
-          if ((rowResizeKey.getState(view.state)?.activeRow ?? null) != null) {
+          if (rowState(view.state).activeRow != null) {
             view.dispatch(view.state.tr.setMeta(rowResizeKey, null));
           }
           return false;
@@ -142,21 +172,30 @@ function rowResizingPlugin() {
             row: info.row,
             rowPos: info.rowPos,
             startY: event.clientY,
-            startHeight: info.row.getBoundingClientRect().height,
-            initialHeight: info.row.style.height
+            startHeight: info.row.getBoundingClientRect().height
           };
           dragging = drag;
 
           view.dom.classList.add('ue-row-resizing');
-          if ((rowResizeKey.getState(view.state)?.activeRow ?? null) !== info.rowPos) {
-            view.dispatch(view.state.tr.setMeta(rowResizeKey, info.rowPos));
+          if (rowState(view.state).activeRow !== info.rowPos) {
+            view.dispatch(view.state.tr.setMeta(rowResizeKey, { activeRow: info.rowPos }));
           }
 
           const heightAt = (e: MouseEvent) =>
             Math.max(MIN_ROW_HEIGHT, Math.round(drag.startHeight + (e.clientY - drag.startY)));
 
+          // Preview through plugin state + a node decoration. Writing the `<tr>`
+          // style directly is undone by ProseMirror's own MutationObserver before
+          // the frame paints, which left the whole drag without any feedback.
           const onMove = (e: MouseEvent) => {
-            drag.row.style.height = `${heightAt(e)}px`;
+            /* v8 ignore next -- mousedown sets activeRow before a move can arrive */
+            const rowPos = rowState(view.state).activeRow ?? drag.rowPos;
+            view.dispatch(
+              view.state.tr.setMeta(rowResizeKey, {
+                activeRow: rowPos,
+                previewHeight: heightAt(e)
+              })
+            );
           };
 
           const detach = () => {
@@ -166,11 +205,14 @@ function rowResizingPlugin() {
             endDrag = null;
           };
 
-          const cancel = () => {
+          const cancel = (clearPreview = true) => {
+            const hadActiveRow = rowState(view.state).activeRow != null;
             detach();
-            drag.row.style.height = drag.initialHeight;
             view.dom.style.cursor = '';
             view.dom.classList.remove('ue-row-resizing');
+            if (clearPreview && hadActiveRow) {
+              view.dispatch(view.state.tr.setMeta(rowResizeKey, null));
+            }
           };
 
           const onUp = (e: MouseEvent) => {
@@ -183,7 +225,7 @@ function rowResizingPlugin() {
             // Prefer the plugin's mapped position — the doc may have changed under
             // us mid-drag, which would leave the captured position pointing at the
             // wrong row (or at nothing).
-            const rowPos = rowResizeKey.getState(view.state)?.activeRow ?? drag.rowPos;
+            const rowPos = rowState(view.state).activeRow ?? drag.rowPos;
             let tr = view.state.tr.setMeta(rowResizeKey, null);
             const node = view.state.doc.nodeAt(rowPos);
             if (node && node.type.name === 'tableRow') {

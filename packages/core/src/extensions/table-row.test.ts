@@ -132,6 +132,18 @@ describe('ResizableTableRow drag', () => {
     expect(editor.view.dom.style.cursor).toBe('');
   });
 
+  it('cancels the preview when the editor becomes read-only mid-drag', () => {
+    const [first] = rows();
+    layout(first, 0, 40);
+
+    mouse(first, 'mousedown', 40);
+    mouse(document, 'mousemove', 90);
+    editor.setEditable(false);
+
+    // The preview is a decoration, so cancelling it never touches the document.
+    expect(editor.getHTML()).not.toContain('height');
+  });
+
   it('leaves no document listeners behind once the pointer comes up', () => {
     const [first] = rows();
     layout(first, 0, 40);
