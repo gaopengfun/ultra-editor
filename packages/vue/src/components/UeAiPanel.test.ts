@@ -164,6 +164,7 @@ afterEach(() => {
   wrapper.unmount();
   scope.stop();
   editor.destroy();
+  vi.unstubAllGlobals();
 });
 
 describe('closed', () => {
@@ -360,6 +361,55 @@ describe('generating into the document', () => {
     expect(editor.getHTML()).toBe(before);
     expect(panel()).toBeNull();
     expect(editor.isEditable).toBe(true);
+  });
+});
+
+describe('placement', () => {
+  it('re-measures and re-clamps when the panel grows', async () => {
+    let trigger: ResizeObserverCallback | null = null;
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    class FakeResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        trigger = callback;
+      }
+      observe = observe;
+      unobserve = vi.fn();
+      disconnect = disconnect;
+    }
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+
+    setup({ provider: provider(['润色后的正文']) });
+    editor.commands.setTextSelection({ from: 1, to: 3 });
+    controller.start('improve');
+    await settled();
+    await nextTick();
+
+    expect(observe).toHaveBeenCalledWith(panel());
+    trigger!([], {} as ResizeObserver);
+    await nextTick();
+
+    // jsdom has no layout: the panel measures 0×0, so the anchor's own margin
+    // is what the clamp settles on.
+    expect(panel()?.style.left).toBe('16px');
+    expect(panel()?.style.top).toBe('16px');
+
+    // A resize callback can outlive the panel; the next measure finds nothing.
+    controller.discard();
+    await nextTick();
+    trigger!([], {} as ResizeObserver);
+    await nextTick();
+    expect(panel()).toBeNull();
+  });
+
+  it('does nothing when it closes before the first measurement', async () => {
+    setup({ provider: provider(['润色后的正文']) });
+    editor.commands.setTextSelection({ from: 1, to: 3 });
+    controller.start('improve');
+    controller.discard();
+    await nextTick();
+
+    expect(panel()).toBeNull();
   });
 });
 

@@ -131,9 +131,21 @@ const onOutside = (event: MouseEvent) => {
   }
 };
 
+// The bubble is `position: fixed` and anchors to viewport coordinates, but
+// scrolling the editor or the page produces no transaction — without this it
+// stays at the coordinates the selection used to have.
+const onViewportChange = () => update();
+
 watch(visible, (value) => {
-  if (value) window.addEventListener('mousedown', onOutside, true);
-  else window.removeEventListener('mousedown', onOutside, true);
+  if (value) {
+    window.addEventListener('mousedown', onOutside, true);
+    window.addEventListener('scroll', onViewportChange, true);
+    window.addEventListener('resize', onViewportChange);
+  } else {
+    window.removeEventListener('mousedown', onOutside, true);
+    window.removeEventListener('scroll', onViewportChange, true);
+    window.removeEventListener('resize', onViewportChange);
+  }
 });
 
 // `transaction` alone, not `transaction` + `selectionUpdate`: Tiptap emits the
@@ -150,6 +162,8 @@ onBeforeUnmount(() => {
   props.editor.off('transaction', update);
   props.editor.off('blur', update);
   window.removeEventListener('mousedown', onOutside, true);
+  window.removeEventListener('scroll', onViewportChange, true);
+  window.removeEventListener('resize', onViewportChange);
 });
 </script>
 

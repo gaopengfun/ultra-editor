@@ -168,6 +168,26 @@ describe('visibility', () => {
 
   // Drawn above the selection, a bubble anchored to the first visible line hangs
   // off the top of the window where none of its buttons can be reached.
+  it('re-anchors after the page scrolls or the window resizes', async () => {
+    const coords = vi
+      .spyOn(editor.view, 'coordsAtPos')
+      .mockImplementation((pos) =>
+        pos === 1
+          ? { left: 200, right: 210, top: 100, bottom: 120 }
+          : { left: 300, right: 310, top: 100, bottom: 120 }
+      );
+
+    await select(1, 3);
+    await nextTick();
+    coords.mockClear();
+
+    // Neither event produces a ProseMirror transaction.
+    window.dispatchEvent(new Event('scroll'));
+    window.dispatchEvent(new Event('resize'));
+
+    expect(coords).toHaveBeenCalledTimes(4);
+  });
+
   it('flips below the selection when there is no room above it', async () => {
     vi.spyOn(editor.view, 'coordsAtPos').mockImplementation((pos) =>
       pos === 1

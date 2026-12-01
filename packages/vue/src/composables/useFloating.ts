@@ -74,6 +74,16 @@ export function useFloating(
     if (event.key === 'Escape' && !inFlyout(event)) close();
   };
 
+  // `scroll` does not bubble, but it still reaches a capture listener on window —
+  // including a scroll of the surface's own scrollable body. Only the page
+  // scrolling away from the anchor should close it.
+  const onScroll = (event: Event) => {
+    if (inFlyout(event)) return;
+    const target = event.target;
+    if (target instanceof Node && element.value?.contains(target)) return;
+    close();
+  };
+
   let frame = 0;
 
   function bind() {
@@ -82,7 +92,7 @@ export function useFloating(
       window.addEventListener('mousedown', onPointerDown, true);
       window.addEventListener('keydown', onKey, true);
       window.addEventListener('resize', close);
-      if (options.closeOnScroll !== false) window.addEventListener('scroll', close, true);
+      if (options.closeOnScroll !== false) window.addEventListener('scroll', onScroll, true);
     });
   }
 
@@ -91,7 +101,7 @@ export function useFloating(
     window.removeEventListener('mousedown', onPointerDown, true);
     window.removeEventListener('keydown', onKey, true);
     window.removeEventListener('resize', close);
-    window.removeEventListener('scroll', close, true);
+    window.removeEventListener('scroll', onScroll, true);
   }
 
   watch(visible, (open) => {

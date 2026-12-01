@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import UeIcon from './UeIcon.vue';
+import { clampToViewport } from '../composables/useFloating';
 import type { AIController } from '../composables/useAi';
 import type { MessageKey, Translator } from '@ultra-editor/core/lean';
 
@@ -9,7 +10,54 @@ const props = defineProps<{ controller: AIController; t: Translator }>();
 const input = ref<HTMLInputElement>();
 const panel = ref<HTMLElement>();
 const state = computed(() => props.controller.state);
+const position = ref({ left: 0, top: 0 });
+let observer: ResizeObserver | null = null;
 let lastFocused: HTMLElement | null = null;
+
+/**
+ * Place the panel against its real measured height.
+ *
+ * The anchor is computed before the panel exists, so it can only guess at size;
+ * a transform result grows the body by hundreds of pixels, which used to push
+ * the footer (accept / stop / retry) below the viewport with no way to scroll
+ * to it. Every growth is observed and re-clamped.
+ */
+async function place() {
+  await nextTick();
+  const element = panel.value;
+  if (!element) return;
+  position.value = clampToViewport(
+    { x: state.value.anchor.x, y: state.value.anchor.y },
+    { width: element.offsetWidth, height: element.offsetHeight },
+    16
+  );
+}
+
+watch(
+  () => [state.value.open, state.value.anchor.x, state.value.anchor.y],
+  () => {
+    if (state.value.open) void place();
+  },
+  { immediate: true }
+);
+
+watch(
+  () => state.value.open,
+  (open) => {
+    observer?.disconnect();
+    observer = null;
+    if (!open || typeof ResizeObserver === 'undefined') return;
+    observer = new ResizeObserver(() => void place());
+    // Post-flush: the `v-if` panel is in the DOM whenever `open` is true.
+    observer.observe(panel.value!);
+  },
+  { flush: 'post' }
+);
+
+onBeforeUnmount(() => {
+  observer?.disconnect();
+  observer = null;
+});
 
 // Escape dismisses the panel from any phase. The prompt input owns it while
 // shown (it also stops the keystroke reaching the document), so only the
@@ -79,7 +127,7 @@ watch(
       v-if="state.open"
       ref="panel"
       class="ue-ai-panel"
-      :style="{ left: state.anchor.x + 'px', top: state.anchor.y + 'px' }"
+      :style="{ left: position.left + 'px', top: position.top + 'px' }"
       role="dialog"
       tabindex="-1"
       :aria-label="title"

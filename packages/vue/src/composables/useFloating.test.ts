@@ -210,6 +210,26 @@ describe('useFloating', () => {
     expect(floating.close).not.toHaveBeenCalled();
   });
 
+  it('leaves the surface open when its own content scrolls', async () => {
+    const element = surface();
+    const floating = mountFloating({ element });
+    await open(floating);
+
+    // A tall menu scrolls its own body; that must not count as the page moving.
+    (element.firstChild as HTMLElement).dispatchEvent(new Event('scroll'));
+
+    expect(floating.close).not.toHaveBeenCalled();
+  });
+
+  it('leaves the surface open when a flyout scrolls', async () => {
+    const floating = mountFloating();
+    await open(floating);
+
+    (flyout().firstChild as HTMLElement).dispatchEvent(new Event('scroll'));
+
+    expect(floating.close).not.toHaveBeenCalled();
+  });
+
   it('binds its window listeners a frame late, so the opening click cannot close it', async () => {
     const add = vi.spyOn(window, 'addEventListener');
     const floating = mountFloating();
