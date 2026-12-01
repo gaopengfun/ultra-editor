@@ -567,6 +567,21 @@ describe('markdown source mode', () => {
     expect(editor.getHTML()).toBe('<p>退出后新写的</p>');
   });
 
+  it('applies the source and returns to the document when the host goes read-only', async () => {
+    await mountEditor({ modelValue: '<p>正文</p>' });
+    await sourceToggle().trigger('click');
+    await textarea().setValue('# 只读前写的');
+
+    await wrapper.setProps({ editable: false });
+
+    // Leaving the textarea (and its only exit button) on screen would both
+    // bypass read-only and trap the author, so the switch applies and exits.
+    expect(textarea().exists()).toBe(false);
+    expect(wrapper.find('.ue-editor').isVisible()).toBe(true);
+    expect(editor.getHTML()).toBe('<h1>只读前写的</h1><p></p>');
+    expect(editor.isEditable).toBe(false);
+  });
+
   it('leaves the document alone when the author changed nothing', async () => {
     // The list is what makes this bite: `markdownToHTML` writes a tight
     // `<li>一</li>` where ProseMirror writes `<li><p>一</p></li>`, so comparing

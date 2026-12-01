@@ -421,7 +421,13 @@ watch(
 
 watch(
   () => props.editable,
-  (value) => editor.value?.setEditable(value)
+  (value) => {
+    // Source mode has no usable exit once the toolbar disappears, and its
+    // textarea would still accept input. Apply what the author wrote and return
+    // to the document before the editor goes read-only.
+    if (!value && sourceMode.value) toggleSourceMode();
+    editor.value?.setEditable(value);
+  }
 );
 
 /* Word count ----------------------------------------------------------------- */
@@ -895,6 +901,7 @@ defineExpose({
       ref="sourceInput"
       v-model="source"
       class="ue-markdown"
+      :readonly="!editable"
       spellcheck="false"
       :aria-label="t('toolbar.markdown')"
       :placeholder="t('markdown.placeholder')"
