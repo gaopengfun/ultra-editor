@@ -1,0 +1,4 @@
+# Text files are stored and checked out with LF on every platform. This is the
+# authoritative layer: it overrides core.autocrlf and keeps Prettier's
+# `endOfLine: lf` default from fighting Windows checkouts.
+* text=auto eol=lf
