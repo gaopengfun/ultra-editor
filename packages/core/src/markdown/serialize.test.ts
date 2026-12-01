@@ -38,6 +38,35 @@ describe('document to markdown', () => {
     expect(toMarkdown('<p><strong>b</strong> <em>i</em> <s>d</s></p>')).toBe('**b** *i* ~~d~~');
     expect(toMarkdown('<p><code>x</code></p>')).toBe('`x`');
     expect(toMarkdown('<p><a href="https://x.com">a</a></p>')).toBe('[a](https://x.com)');
+
+    // A mark can cover a text node whose last character is a space. The
+    // delimiters must not swallow it, or the parser reads literal punctuation.
+    expect(toMarkdown('<p>a<strong>b </strong>c</p>')).toBe('a**b** c');
+    expect(toMarkdown('<p>a<em>x </em>b</p>')).toBe('a*x* b');
+    expect(toMarkdown('<p>a<s>d </s>b</p>')).toBe('a~~d~~ b');
+
+    // A mark can also cover nothing but whitespace; it has no delimiter form.
+    const element = document.createElement('div');
+    document.body.appendChild(element);
+    const editor = new Editor({
+      element,
+      extensions: createUltraKit(),
+      content: {
+        type: 'doc',
+        content: [
+          {
+            type: 'paragraph',
+            content: [
+              { type: 'text', text: 'a' },
+              { type: 'text', text: ' ', marks: [{ type: 'bold' }] },
+              { type: 'text', text: 'b' }
+            ]
+          }
+        ]
+      }
+    });
+    expect(docToMarkdown(editor.state.doc)).toBe('a b');
+    editor.destroy();
   });
 
   it('keeps the text of a mark markdown cannot express', () => {
@@ -120,6 +149,33 @@ describe('document to markdown', () => {
     expect(toMarkdown('<ul><li><p></p></li><li><p>有字</p></li></ul>')).toBe('-\n- 有字');
   });
 
+  it('round-trips an empty list item, bare marker and all', () => {
+    expect(roundTrip('-\n- 有字')).toBe('-\n- 有字');
+    expect(roundTrip('1. 一\n2.\n3. 三')).toBe('1. 一\n2.\n3. 三');
+  });
+
+  it('round-trips a code block inside a list item without eating its indentation', () => {
+    const markdown = '- 说明\n\n  ```py\n  def f():\n      return 1\n  ```';
+    expect(roundTrip(markdown)).toBe(markdown);
+  });
+
+  it('round-trips hard breaks inside a list item', () => {
+    expect(roundTrip('- a  \n  b  \n  c')).toBe('- a  \n  b  \n  c');
+  });
+
+  it('round-trips a non-1 ordered list start', () => {
+    expect(toMarkdown('<ol start="5"><li><p>五</p></li><li><p>六</p></li></ol>')).toBe(
+      '5. 五\n6. 六'
+    );
+    expect(roundTrip('5. 五\n6. 六')).toBe('5. 五\n6. 六');
+  });
+
+  it('round-trips a nested ordered list that starts above one', () => {
+    // The blank line is what lets the parser distinguish the sublist from a
+    // wrapped sentence that happens to begin with "5.".
+    expect(roundTrip('- a\n\n  5. b\n  6. c')).toBe('- a\n\n  5. b\n  6. c');
+  });
+
   it('writes lists, nested and ordered', () => {
     expect(toMarkdown('<ul><li><p>a</p></li><li><p>b</p></li></ul>')).toBe('- a\n- b');
     expect(toMarkdown('<ol><li><p>a</p></li><li><p>b</p></li></ol>')).toBe('1. a\n2. b');
@@ -135,6 +191,20 @@ describe('document to markdown', () => {
       '```ts\nconst a = 1;\n```'
     );
     expect(toMarkdown('<pre><code>plain</code></pre>')).toBe('```\nplain\n```');
+  });
+
+  it('keeps blank lines inside a code block', () => {
+    // PEP 8 puts two blank lines between top-level definitions; the serializer
+    // must not treat that as block spacing and collapse it.
+    const code = 'def a():\n    pass\n\n\ndef b():\n    pass';
+    const markdown = `\`\`\`py\n${code}\n\`\`\``;
+    expect(toMarkdown(`<pre><code class="language-py">${code}</code></pre>`)).toBe(markdown);
+    expect(roundTrip(markdown)).toBe(markdown);
+  });
+
+  it('round-trips a heading whose text ends in a hash', () => {
+    expect(roundTrip('## C#')).toBe('## C#');
+    expect(roundTrip('## closed ##')).toBe('## closed');
   });
 
   it('lengthens the fence when the code contains one', () => {

@@ -188,7 +188,7 @@ describe('block markdown', () => {
 
   it('still opens a list when the numbering starts a block of its own', () => {
     // Copying items 5-8 out of a longer list is a list, not a sentence.
-    expect(markdownToHTML('5. 五\n6. 六')).toBe('<ol><li>五</li><li>六</li></ol>');
+    expect(markdownToHTML('5. 五\n6. 六')).toBe('<ol start="5"><li>五</li><li>六</li></ol>');
   });
 
   it('keeps a nested ordered run whose later markers are not 1', () => {
@@ -272,5 +272,43 @@ describe('block markdown', () => {
   it('returns nothing for an empty document', () => {
     expect(markdownToHTML('')).toBe('');
     expect(markdownToHTML('   \n  \n')).toBe('');
+  });
+
+  it('keeps a hash that belongs to the heading text', () => {
+    // A closing sequence needs whitespace in front of it; `C#` is the title.
+    expect(markdownToHTML('## C#')).toBe('<h2>C#</h2>');
+    expect(markdownToHTML('## closed ##')).toBe('<h2>closed</h2>');
+    expect(markdownToHTML('# #')).toBe('<h1></h1>');
+  });
+
+  it('reads a bare list marker as an empty item', () => {
+    expect(markdownToHTML('-\n- 有字')).toBe('<ul><li></li><li>有字</li></ul>');
+    expect(markdownToHTML('1. 一\n2.\n3. 三')).toBe('<ol><li>一</li><li></li><li>三</li></ol>');
+  });
+
+  it('keeps a code block’s indentation inside a list item', () => {
+    const html = markdownToHTML('- 说明\n\n  ```py\n  def f():\n      return 1\n  ```');
+    expect(html).toContain('<pre><code class="language-py">def f():\n    return 1</code></pre>');
+  });
+
+  it('keeps every hard break in a list item', () => {
+    expect(markdownToHTML('- a  \n  b  \n  c')).toBe('<ul><li>a<br>b<br>c</li></ul>');
+  });
+
+  it('reads a fence whose info string carries attributes', () => {
+    expect(markdownToHTML('```js title="app.js"\nconst a = 1;\n```\nafter')).toBe(
+      '<pre><code class="language-js">const a = 1;</code></pre><p>after</p>'
+    );
+  });
+
+  it('treats a fence line whose info contains its own fence character as text', () => {
+    expect(markdownToHTML('~~~a~b\nx')).toBe('<p>~~~a~b\nx</p>');
+  });
+
+  it('scans a long unmatched backtick run in linear time', () => {
+    // The old lazy-fence regex took ~15 seconds here; a regression would trip
+    // the test timeout rather than merely produce the wrong string.
+    const run = '`'.repeat(4000);
+    expect(markdownToHTML(`x ${run}`)).toBe(`<p>x ${run}</p>`);
   });
 });

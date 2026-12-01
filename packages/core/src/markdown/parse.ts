@@ -45,7 +45,71 @@ class Frozen {
 }
 
 const BACKSLASH_ESCAPE = /\\([\\`*_{}[\]()#+\-.!>~|])/g;
-const CODE_SPAN = /(?<!\\)(`+)([^`]|[\s\S]*?[^`])\1(?!`)/g;
+
+/**
+ * Replace code spans in one left-to-right pass.
+ *
+ * The obvious regex — a lazy body bounded by an equal-length backtick run — is
+ * cubic on long runs: every candidate fence length backtracks over the rest of
+ * the string. A pasted log with a few thousand backticks froze the main thread
+ * for tens of seconds. Here runs are paired by length with one moving pointer
+ * per length, so the whole scan is linear.
+ */
+function replaceCodeSpans(text: string, frozen: Frozen): string {
+  const runs: Array<{ start: number; length: number }> = [];
+  for (let at = 0; at < text.length; ) {
+    if (text[at] !== '`') {
+      at += 1;
+      continue;
+    }
+    const start = at;
+    while (at < text.length && text[at] === '`') at += 1;
+    runs.push({ start, length: at - start });
+  }
+  if (!runs.length) return text;
+
+  const byLength = new Map<number, number[]>();
+  runs.forEach((run, index) => {
+    const list = byLength.get(run.length);
+    if (list) list.push(index);
+    else byLength.set(run.length, [index]);
+  });
+
+  const pointers = new Map<number, number>();
+  let out = '';
+  let cursor = 0;
+  for (let index = 0; index < runs.length; ) {
+    const run = runs[index];
+    // A backslash escapes an opening backtick, but not a closing one.
+    if (run.start > 0 && text[run.start - 1] === '\\') {
+      index += 1;
+      continue;
+    }
+
+    const list = byLength.get(run.length)!;
+    let pointer = pointers.get(run.length) ?? 0;
+    while (pointer < list.length && list[pointer] <= index) pointer += 1;
+    pointers.set(run.length, pointer);
+
+    const closer = list[pointer];
+    if (closer === undefined) {
+      index += 1;
+      continue;
+    }
+
+    const closerRun = runs[closer];
+    const body = text.slice(run.start + run.length, closerRun.start);
+    // One space of padding either side is a delimiter, not content — it is what
+    // lets a code span hold a literal backtick.
+    const inner =
+      body.length > 2 && body.startsWith(' ') && body.endsWith(' ') ? body.slice(1, -1) : body;
+    out += text.slice(cursor, run.start) + frozen.add(`<code>${escapeHTML(inner)}</code>`);
+    cursor = closerRun.start + closerRun.length;
+    index = closer + 1;
+  }
+
+  return out + text.slice(cursor);
+}
 /**
  * A bare link destination.
  *
@@ -107,13 +171,7 @@ export function inlineToHTML(source: string): string {
   const frozen = new Frozen();
   let text = source.split(MARK).join('');
 
-  text = text.replace(CODE_SPAN, (_match, _fence: string, body: string) => {
-    // One space of padding either side is a delimiter, not content — it is what
-    // lets a code span hold a literal backtick.
-    const inner =
-      body.length > 2 && body.startsWith(' ') && body.endsWith(' ') ? body.slice(1, -1) : body;
-    return frozen.add(`<code>${escapeHTML(inner)}</code>`);
-  });
+  text = replaceCodeSpans(text, frozen);
 
   text = text.replace(BACKSLASH_ESCAPE, (_match, char: string) => frozen.add(escapeHTML(char)));
 
@@ -139,12 +197,26 @@ export function inlineToHTML(source: string): string {
 
 /* Block level ---------------------------------------------------------------- */
 
-const FENCE = /^\s{0,3}(`{3,}|~{3,})\s*([^\s`]*)\s*$/;
-const HEADING = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+const FENCE = /^\s{0,3}(`{3,}|~{3,})\s*(.*?)\s*$/;
+
+/**
+ * A fence line, or null when the info string still contains the fence character.
+ *
+ * CommonMark allows any text after the opening run — `js title="app.js"` is how
+ * static-site generators carry attributes — but a backtick inside a backtick
+ * fence's info string is not a fence at all.
+ */
+function fenceMatch(line: string): RegExpExecArray | null {
+  const match = FENCE.exec(line);
+  return match && !match[2].includes(match[1][0]) ? match : null;
+}
+const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*)$/;
 const HR = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const BLOCKQUOTE = /^ {0,3}> ?(.*)$/;
-const BULLET = /^(\s*)([-*+])\s+(.*)$/;
-const ORDERED = /^(\s*)(\d{1,9})[.)]\s+(.*)$/;
+// A marker with no content is still an item — serialising an empty list item
+// writes the bare marker, and the round trip has to read it back.
+const BULLET = /^(\s*)([-*+])(?:\s+(.*))?$/;
+const ORDERED = /^(\s*)(\d{1,9})[.)](?:\s+(.*))?$/;
 const TABLE_DIVIDER = /^\s*\|?(\s*:?-+:?\s*\|)+\s*:?-*:?\s*\|?\s*$/;
 
 const isBlank = (line: string) => !line.trim();
@@ -161,7 +233,9 @@ const isBlank = (line: string) => !line.trim();
  * quote there would swap one wrong reading for another rather than fix anything.
  */
 function endsLazyQuote(line: string): boolean {
-  return isBlank(line) || HEADING.test(line) || FENCE.test(line) || canInterruptParagraph(line);
+  return (
+    isBlank(line) || HEADING.test(line) || fenceMatch(line) !== null || canInterruptParagraph(line)
+  );
 }
 
 function canInterruptParagraph(line: string): boolean {
@@ -195,9 +269,23 @@ function tableCells(line: string): string[] {
 /** Depth of a list marker, in nesting levels rather than columns. */
 const indentOf = (spaces: string) => Math.floor(spaces.replace(/\t/g, '    ').length / 2);
 
+/**
+ * Remove the continuation indent a list marker owns, and nothing more.
+ *
+ * A code block inside an item is indented past the marker; trimming the whole
+ * line (as this used to) ate the code's own indentation. Trailing whitespace
+ * stays too — two spaces before a newline are a hard break.
+ */
+const stripIndent = (line: string, width: number) =>
+  line.replace(new RegExp(`^[ \\t]{0,${width}}`), '');
+
 interface ListItem {
   level: number;
   ordered: boolean;
+  /** The marker's ordinal; only matters for an ordered list's first item. */
+  number: number;
+  /** Full indentation of the item's content: ancestor indent + marker width. */
+  indent: number;
   lines: string[];
 }
 
@@ -219,7 +307,8 @@ function renderList(items: ListItem[], from: number): { html: string; next: numb
   }
 
   const tag = ordered ? 'ol' : 'ul';
-  return { html: `<${tag}>${parts.join('')}</${tag}>`, next: index };
+  const start = ordered && items[from].number !== 1 ? ` start="${items[from].number}"` : '';
+  return { html: `<${tag}${start}>${parts.join('')}</${tag}>`, next: index };
 }
 
 /**
@@ -251,7 +340,7 @@ function blocksToHTML(lines: string[], tight = false): string {
       continue;
     }
 
-    const fence = FENCE.exec(line);
+    const fence = fenceMatch(line);
     if (fence) {
       flush();
       const closing = new RegExp(
@@ -264,7 +353,8 @@ function blocksToHTML(lines: string[], tight = false): string {
         index += 1;
       }
       index += 1; // the closing fence, or one past the end for an unterminated block
-      const language = fence[2] ? ` class="language-${escapeHTML(fence[2])}"` : '';
+      const info = fence[2].split(/\s+/)[0];
+      const language = info ? ` class="language-${escapeHTML(info)}"` : '';
       html.push(`<pre><code${language}>${escapeHTML(body.join('\n'))}</code></pre>`);
       continue;
     }
@@ -273,7 +363,12 @@ function blocksToHTML(lines: string[], tight = false): string {
     if (heading) {
       flush();
       const level = heading[1].length;
-      html.push(`<h${level}>${inlineToHTML(heading[2])}</h${level}>`);
+      // A closing sequence is only a closing sequence when whitespace separates
+      // it from the text; `C#` ends in a hash that belongs to the title. A line
+      // holding nothing but hashes is an empty heading (`# #`).
+      const raw = heading[2];
+      const text = /^#+[ \t]*$/.test(raw) ? '' : raw.replace(/[ \t]+#+[ \t]*$/, '').trimEnd();
+      html.push(`<h${level}>${inlineToHTML(text)}</h${level}>`);
       index += 1;
       continue;
     }
@@ -342,18 +437,28 @@ function blocksToHTML(lines: string[], tight = false): string {
           const previous = items[items.length - 1];
           // A marker indented past the item above it opens a nested list, and may
           // only do so when it could interrupt the paragraph that item is in the
-          // middle of. An ordered marker that does not start at 1 cannot, so it
-          // stays part of the sentence instead of eating its own number.
+          // middle of. An ordered marker that does not start at 1 cannot — unless
+          // a blank line has already ended that paragraph, which is how the
+          // serializer writes a nested list whose numbering begins elsewhere.
           const opensNested = previous !== undefined && level > previous.level;
-          if (!opensNested || canInterruptParagraph(lines[index])) {
-            items.push({ level, ordered: !bullet, lines: [match[3]] });
+          const afterBlank = previous?.lines[previous.lines.length - 1] === '';
+          if (!opensNested || afterBlank || canInterruptParagraph(lines[index])) {
+            const numberText = ordered?.[2] ?? '1';
+            items.push({
+              level,
+              ordered: !bullet,
+              number: Number(numberText),
+              indent: match[1].length + (ordered ? numberText.length + 2 : 2),
+              lines: [match[3] ?? '']
+            });
             index += 1;
             continue;
           }
         }
         // An indented line under an item is a continuation of it.
         if (!isBlank(lines[index]) && /^\s{2,}/.test(lines[index])) {
-          items[items.length - 1].lines.push(lines[index].trim());
+          const item = items[items.length - 1];
+          item.lines.push(stripIndent(lines[index], item.indent));
           index += 1;
           continue;
         }

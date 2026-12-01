@@ -131,8 +131,22 @@ function serializeInline(node: ProseMirrorNode): string {
       return;
     }
 
+    // Delimiters only carry meaning when they sit against a non-space character,
+    // so a mark's edge whitespace has to stay outside it. Written as `**word **`
+    // the parser reads italics and literal asterisks instead of bold.
+    const leading = /^\s*/.exec(text)![0];
+    const trailing = /\s*$/.exec(text)![0];
+    const core = text.slice(leading.length, text.length - trailing.length);
+    if (!core) {
+      out += escapeInline(text);
+      return;
+    }
+
     // Inner marks first, so `**[link](x)**` nests the way Markdown reads it.
-    out += child.marks.reduce<string>((acc, mark) => applyMark(mark, acc), escapeInline(text));
+    out +=
+      leading +
+      child.marks.reduce<string>((acc, mark) => applyMark(mark, acc), escapeInline(core)) +
+      trailing;
   });
 
   return out;
@@ -217,7 +231,12 @@ function serializeListItem(item: ProseMirrorNode, depth: number): string {
     const block = serializeBlock(child, depth);
     if (block === null) return;
     const nested = child.type.name === 'bulletList' || child.type.name === 'orderedList';
-    out = out ? `${out}${nested ? '\n' : '\n\n'}${block}` : block;
+    // A nested list joins its parent directly (a blank line would make the item
+    // loose). The exception is an ordered list starting at something other than
+    // 1: without the blank line the parser would read the marker as paragraph
+    // text, because a non-1 item cannot interrupt one.
+    const startsMidway = child.type.name === 'orderedList' && (child.attrs.start as number) !== 1;
+    out = out ? `${out}${nested && !startsMidway ? '\n' : '\n\n'}${block}` : block;
   });
   return out;
 }
@@ -323,7 +342,8 @@ function serializeBlock(node: ProseMirrorNode, depth: number): string | null {
 
 /** Serialise a whole ProseMirror document to Markdown. */
 export function docToMarkdown(doc: ProseMirrorNode): string {
-  return serializeBlocks(doc, 0)
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+  // No whole-document newline collapsing: a fenced code block's content is
+  // Markdown's own text, and three consecutive newlines there (two blank lines
+  // between Python definitions, say) are content, not block spacing.
+  return serializeBlocks(doc, 0).trim();
 }
