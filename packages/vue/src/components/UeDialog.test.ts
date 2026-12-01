@@ -104,6 +104,37 @@ describe('UeDialog', () => {
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false]);
   });
 
+  // The cropper mounts the dialog behind a `v-if` with modelValue already true,
+  // so the false→true watcher transition never happens.
+  it('wires Escape and initial focus when created already open', async () => {
+    wrapper = mount(UeDialog, {
+      props: { modelValue: true, title: '裁切' },
+      slots: { default: '<p class="body">正文</p>' },
+      attachTo: document.body
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(document.activeElement).toBe(closeButton());
+
+    press('Escape');
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false]);
+  });
+
+  it('restores focus when the parent unmounts it while open', async () => {
+    const trigger = document.createElement('button');
+    document.body.appendChild(trigger);
+    trigger.focus();
+
+    wrapper = mount(UeDialog, {
+      props: { modelValue: true },
+      attachTo: document.body
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    wrapper.unmount();
+    expect(document.activeElement).toBe(trigger);
+  });
+
   it('emits closed and restores focus to whatever opened it', async () => {
     const trigger = document.createElement('button');
     document.body.appendChild(trigger);

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 let seq = 0;
 
@@ -75,24 +75,40 @@ const onKey = (event: KeyboardEvent) => {
   }
 };
 
+function bind() {
+  lastFocused = document.activeElement as HTMLElement | null;
+  window.addEventListener('keydown', onKey, true);
+  void nextTick(() => initialFocus()?.focus());
+}
+
+function unbind() {
+  window.removeEventListener('keydown', onKey, true);
+  // Hand focus back to whatever opened the dialog.
+  lastFocused?.focus?.();
+  lastFocused = null;
+  emit('closed');
+}
+
 watch(
   () => props.modelValue,
-  (open) => {
-    if (open) {
-      lastFocused = document.activeElement as HTMLElement | null;
-      window.addEventListener('keydown', onKey, true);
-      void nextTick(() => initialFocus()?.focus());
-    } else {
-      window.removeEventListener('keydown', onKey, true);
-      // Hand focus back to whatever opened the dialog.
-      lastFocused?.focus?.();
-      lastFocused = null;
-      emit('closed');
-    }
-  }
+  (open) => (open ? bind() : unbind())
 );
 
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
+// A dialog can be created already open — the cropper mounts it behind a `v-if`
+// with `modelValue` already true. Without this initial bind the watcher never
+// sees a transition, and the modal loses Escape, the focus trap and initial
+// focus entirely.
+onMounted(() => {
+  if (props.modelValue) bind();
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKey, true);
+  // Closing by unmounting the parent skips the watcher's false branch, but the
+  // focus still belongs back where it came from.
+  lastFocused?.focus?.();
+  lastFocused = null;
+});
 </script>
 
 <template>
