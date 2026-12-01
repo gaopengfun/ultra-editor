@@ -39,7 +39,7 @@
   ],
   "scripts": {
     "build": "vite build && pnpm build:types",
-    "watch": "vite build --watch",
+    "watch": "node ../../scripts/watch.mjs vue-tsc",
     "build:types": "vue-tsc -p tsconfig.build.json",
     "type-check": "vue-tsc -p tsconfig.json --noEmit"
   },
