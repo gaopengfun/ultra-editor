@@ -1,4 +1,5 @@
 import { Extension } from '@tiptap/core';
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { EditorView } from '@tiptap/pm/view';
@@ -41,12 +42,25 @@ declare module '@tiptap/core' {
   }
 }
 
-interface PlaceholderMeta {
-  add?: Array<{ id: symbol; pos: number; side: number }>;
-  remove?: symbol;
+interface UploadStart {
+  id: symbol;
+  files: File[];
+  pos: number;
 }
 
-const uploadKey = new PluginKey<DecorationSet>('ueImageUpload');
+interface PlaceholderMeta {
+  add?: Array<{ id: symbol; pos: number; side: number }>;
+  remove?: symbol[];
+  /** Set by `uploadImages` on the transaction Tiptap is about to dispatch. */
+  start?: UploadStart;
+}
+
+interface UploadPluginState {
+  decorations: DecorationSet;
+  pending?: UploadStart;
+}
+
+const uploadKey = new PluginKey<UploadPluginState>('ueImageUpload');
 
 function placeholderWidget(): HTMLElement {
   const element = document.createElement('span');
@@ -57,9 +71,10 @@ function placeholderWidget(): HTMLElement {
 
 /** Where a given placeholder currently sits, or null if it's been removed. */
 function placeholderPos(view: EditorView, id: symbol): number | null {
-  const decorations = uploadKey.getState(view.state);
-  const found = decorations?.find(undefined, undefined, (spec) => spec.id === id);
-  return found?.length ? found[0].from : null;
+  const found = uploadKey
+    .getState(view.state)!
+    .decorations.find(undefined, undefined, (spec) => spec.id === id);
+  return found.length ? found[0].from : null;
 }
 
 const isImage = (file: File) => file.type.startsWith('image/');
@@ -108,14 +123,13 @@ export const ImageUpload = Extension.create<ImageUploadOptions>({
           // fire real network requests just to answer "is this possible?".
           if (!dispatch) return true;
 
-          // Placeholders are dispatched straight to the view (each upload resolves
-          // on its own schedule). Tiptap would otherwise follow up by dispatching
-          // the transaction it prepared from the pre-placeholder state, which
-          // ProseMirror rejects: "Applying a mismatched transaction".
-          tr.setMeta('preventDispatch', true);
-
-          const { view } = editor;
-          startUploads(view, list, this.options, view.state.selection.from);
+          // Mark the transaction instead of suppressing it: a chain must still
+          // dispatch the edits its other commands made. The plugin starts the
+          // uploads once Tiptap has applied this transaction, using the selection
+          // it ends with (and the transaction's own final document).
+          tr.setMeta(uploadKey, {
+            start: { id: Symbol('ue-upload-start'), files: list, pos: tr.selection.from }
+          } satisfies PlaceholderMeta);
           return true;
         }
     };
@@ -125,12 +139,12 @@ export const ImageUpload = Extension.create<ImageUploadOptions>({
     const options = this.options;
 
     return [
-      new Plugin<DecorationSet>({
+      new Plugin<UploadPluginState>({
         key: uploadKey,
         state: {
-          init: () => DecorationSet.empty,
-          apply(tr, set) {
-            let next = set.map(tr.mapping, tr.doc);
+          init: () => ({ decorations: DecorationSet.empty }),
+          apply(tr, current) {
+            let next = current.decorations.map(tr.mapping, tr.doc);
             const meta = tr.getMeta(uploadKey) as PlaceholderMeta | undefined;
             if (meta?.add && isBrowser()) {
               const missing = meta.add.filter(
@@ -144,15 +158,31 @@ export const ImageUpload = Extension.create<ImageUploadOptions>({
               );
             }
             if (meta?.remove) {
-              next = next.remove(
-                next.find(undefined, undefined, (spec) => spec.id === meta.remove)
-              );
+              meta.remove.forEach((id) => {
+                next = next.remove(next.find(undefined, undefined, (spec) => spec.id === id));
+              });
             }
-            return next;
+            // Any later transaction clears the request; the plugin has already
+            // queued the uploads by then.
+            return { decorations: next, pending: meta?.start };
           }
         },
+        view() {
+          return {
+            update(currentView) {
+              const pending = uploadKey.getState(currentView.state)?.pending;
+              if (!pending) return;
+              // Dispatch from a microtask: starting synchronously would dispatch a
+              // placeholder transaction inside ProseMirror's own update.
+              queueMicrotask(() => {
+                if (currentView.isDestroyed) return;
+                startUploads(currentView, pending.files, options, pending.pos);
+              });
+            }
+          };
+        },
         props: {
-          decorations: (state) => uploadKey.getState(state),
+          decorations: (state) => uploadKey.getState(state)!.decorations,
 
           handlePaste(view, event) {
             if (!view.editable) return false;
@@ -215,24 +245,44 @@ function startUploads(
     } satisfies PlaceholderMeta)
   );
 
+  // Uploads finish in whatever order the network gives them, but the document
+  // has to keep the order the user picked. Results are buffered per batch and
+  // inserted together, in file order, once every upload has settled. Inserting
+  // them one by one cannot guarantee that: at a paragraph edge ProseMirror's
+  // fitter moves each image relative to the shared placeholder position, which
+  // is exactly how the second file used to end up first.
+  const batch: UploadBatch = { entries, results: new Map() };
   let next = 0;
   const worker = async () => {
     while (next < entries.length) {
       const entry = entries[next++];
-      await finishUpload(view, entry.file, entry.id, options, max);
+      await finishUpload(view, entry, batch, options, max);
     }
   };
   const concurrency = Math.min(resolveUploadConcurrency(options.concurrency), entries.length);
   void Promise.all(Array.from({ length: concurrency }, () => worker()));
 }
 
+interface UploadEntry {
+  file: File;
+  id: symbol;
+  side: number;
+}
+
+interface UploadBatch {
+  entries: UploadEntry[];
+  /** `null` marks a failed upload; a missing key means it is still in flight. */
+  results: Map<symbol, string | null>;
+}
+
 async function finishUpload(
   view: EditorView,
-  file: File,
-  id: symbol,
+  entry: UploadEntry,
+  batch: UploadBatch,
   options: ImageUploadOptions,
   max: string
 ): Promise<void> {
+  const { file, id } = entry;
   let url: string | null = null;
   try {
     url = await options.upload(file, file.name);
@@ -245,23 +295,39 @@ async function finishUpload(
     options.onError?.({ code: 'failed', file, size: formatSize(file.size), max });
   }
 
-  const at = placeholderPos(view, id);
-  let tr = view.state.tr;
-  if (at == null || url === null) {
-    view.dispatch(tr.setMeta(uploadKey, { remove: id } satisfies PlaceholderMeta));
+  batch.results.set(id, url);
+  flushBatch(view, batch);
+}
+
+/** Once every upload in the batch has settled, insert the successes in file order. */
+function flushBatch(view: EditorView, batch: UploadBatch): void {
+  if (batch.results.size < batch.entries.length) return;
+
+  const ids = batch.entries.map((entry) => entry.id);
+  // The placeholders all started at one position; any one of them locates it.
+  const at = ids.map((id) => placeholderPos(view, id)).find((pos) => pos != null) ?? null;
+
+  const nodes: ProseMirrorNode[] = [];
+  batch.entries.forEach((entry) => {
+    const url = batch.results.get(entry.id);
+    if (url == null) return;
+    nodes.push(view.state.schema.nodes.image.create({ src: url, alt: entry.file.name || null }));
+  });
+
+  if (at == null || !nodes.length) {
+    // The document moved on (or every upload failed): just drop the placeholders.
+    view.dispatch(view.state.tr.setMeta(uploadKey, { remove: ids } satisfies PlaceholderMeta));
     return;
   }
-  const node = view.state.schema.nodes.image.create({ src: url, alt: file.name || null });
-  const siblings = (uploadKey.getState(view.state) as DecorationSet).find(
-    undefined,
-    undefined,
-    (spec) => spec.id !== id
-  );
-  tr = tr.replaceWith(at, at, node);
+
+  const siblings = uploadKey
+    .getState(view.state)!
+    .decorations.find(undefined, undefined, (spec) => !ids.includes(spec.id as symbol));
+  const tr = view.state.tr.replaceWith(at, at, nodes);
   const add = siblings.map((decoration) => ({
     id: decoration.spec.id as symbol,
     pos: tr.mapping.map(decoration.from, 1),
     side: decoration.spec.side as number
   }));
-  view.dispatch(tr.setMeta(uploadKey, { remove: id, add } satisfies PlaceholderMeta));
+  view.dispatch(tr.setMeta(uploadKey, { remove: ids, add } satisfies PlaceholderMeta));
 }
