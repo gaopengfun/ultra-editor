@@ -401,6 +401,91 @@ describe('GhostText accept and dismiss', () => {
   });
 });
 
+describe('GhostText rescheduling', () => {
+  it('requests a fresh completion after typing invalidates the suggestion', async () => {
+    const { provider, stream } = fake(['续写', '内容']);
+    editor = makeEditor(provider);
+
+    editor.commands.setTextSelection(endOf(editor));
+    await settle();
+    expect(stream).toHaveBeenCalledTimes(1);
+
+    editor.commands.insertContent('新');
+    await settle();
+
+    // 输入让旧建议失效，但作者仍在写：补全得按 delay 重新排上队，
+    // 而不是停摆到下一次文档变化。
+    expect(stream).toHaveBeenCalledTimes(2);
+  });
+
+  it('requests a fresh completion after the cursor moves to another suggestible spot', async () => {
+    const { provider, stream } = fake(['续写']);
+    editor = makeEditor(provider, {}, '<p>正文内容</p><p>第二段也够长</p>');
+
+    // 第一段末尾（4 个字符之后）先拿到一条建议。
+    editor.commands.setTextSelection(5);
+    await settle();
+    expect(stream).toHaveBeenCalledTimes(1);
+
+    // 光标移到第二段末尾，旧建议失效；新位置同样可补全，应当重新请求。
+    editor.commands.setTextSelection(endOf(editor));
+    await settle();
+
+    expect(stream).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not reschedule after Escape dismissed the suggestion', async () => {
+    const { provider, stream } = fake(['续写']);
+    editor = makeEditor(provider);
+
+    editor.commands.setTextSelection(endOf(editor));
+    await settle();
+    expect(stream).toHaveBeenCalledTimes(1);
+
+    expect(press(editor, 'Escape')).toBe(true);
+    await settle();
+
+    // 主动关闭是明确的“不要”：不应当再排一次请求。
+    expect(stream).toHaveBeenCalledTimes(1);
+    expect(ghostEl(editor)).toBeNull();
+  });
+
+  it('does not reschedule after Tab accepted the suggestion', async () => {
+    const { provider, stream } = fake(['续写']);
+    editor = makeEditor(provider);
+
+    editor.commands.setTextSelection(endOf(editor));
+    await settle();
+    expect(stream).toHaveBeenCalledTimes(1);
+
+    // 让 view 已经持有焦点：Tab 处理里的 `focus()` 会因此直接返回，
+    // 不再排一个空闲帧去 scrollIntoView —— jsdom 没有 Range 的布局方法。
+    editor.view.dom.focus();
+    expect(press(editor, 'Tab')).toBe(true);
+    await settle();
+
+    // 接受建议后正文已经变了，但那是用户主动结束本轮补全，不该立刻再问一次。
+    expect(stream).toHaveBeenCalledTimes(1);
+  });
+
+  it('resumes suggesting on the edit after an Escape', async () => {
+    const { provider, stream } = fake(['续写']);
+    editor = makeEditor(provider);
+
+    editor.commands.setTextSelection(endOf(editor));
+    await settle();
+    press(editor, 'Escape');
+    await settle();
+    expect(stream).toHaveBeenCalledTimes(1);
+
+    // Esc 只抑制“这次失效”，下一次真实输入之后补全要恢复。
+    editor.commands.insertContent('新');
+    await settle();
+
+    expect(stream).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('GhostText runtime getters', () => {
   it('reads the idle delay when scheduling, not only when the editor is built', async () => {
     const { provider, stream } = fake(['续写']);
