@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { Editor } from '@tiptap/vue-3';
+import { TextSelection } from '@tiptap/pm/state';
 import UeIcon from './UeIcon.vue';
 import { clampToViewport } from '../composables/useFloating';
 import type { AITask, MessageKey, Translator } from '@ultra-editor/core/lean';
@@ -65,9 +66,28 @@ function positionFor(start: Coords, end: Coords, size: { width: number; height: 
 function update() {
   const { editor } = props;
   const { state, view } = editor;
-  const { from, to, empty } = state.selection;
+  const { selection } = state;
 
-  if (empty || !editor.isEditable || !view.hasFocus()) {
+  // 只有文本选区才配得上文本格式气泡。NodeSelection（点中图片/分割线）和
+  // CellSelection（表格多选）的 `empty` 同样是 false，但加粗/斜体对它们没有
+  // 意义——不拦这里，右击图片会同时弹出图片菜单和文本气泡。
+  if (!(selection instanceof TextSelection)) {
+    menuOpen.value = false;
+    visible.value = false;
+    return;
+  }
+
+  const { from, to, empty } = selection;
+
+  // 选区塌缩时菜单必须一起关掉。此前这里为 menuOpen 保留可见性，结果菜单还挂着，
+  // 点任务会在光标处执行，而不是用户原先选中的那一段。
+  if (empty) {
+    menuOpen.value = false;
+    visible.value = false;
+    return;
+  }
+
+  if (!editor.isEditable || !view.hasFocus()) {
     // Keep the bubble alive while its own menu has focus.
     if (!menuOpen.value) visible.value = false;
     return;
@@ -115,6 +135,10 @@ watch(menuOpen, (open) => {
 });
 
 function pick(task: AITask) {
+  // `update()` 通常会在选区塌缩的同一次事务里关掉菜单，但宿主也可能绕过它改写
+  // 选区（见 UeBubbleMenu 的竞态测试）。选中内容一旦没了，任务就只能落在光标处，
+  // 那不是用户想改的文本，宁可什么都不做。
+  if (props.editor.state.selection.empty) return;
   menuOpen.value = false;
   visible.value = false;
   emit('ai', task);
