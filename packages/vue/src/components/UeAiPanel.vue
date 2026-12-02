@@ -15,12 +15,11 @@ let observer: ResizeObserver | null = null;
 let lastFocused: HTMLElement | null = null;
 
 /**
- * Place the panel against its real measured height.
+ * 按面板的实际测量高度来摆放。
  *
- * The anchor is computed before the panel exists, so it can only guess at size;
- * a transform result grows the body by hundreds of pixels, which used to push
- * the footer (accept / stop / retry) below the viewport with no way to scroll
- * to it. Every growth is observed and re-clamped.
+ * 锚点在面板存在之前就已算出，只能猜个大小；一次转换结果可能把正文撑高数百
+ * 像素，过去会把底部按钮（接受 / 停止 / 重试）挤出视口，且无法滚动到。每次
+ * 尺寸增长都会被观察到并重新夹取。
  */
 async function place() {
   await nextTick();
@@ -48,7 +47,7 @@ watch(
     observer = null;
     if (!open || typeof ResizeObserver === 'undefined') return;
     observer = new ResizeObserver(() => void place());
-    // Post-flush: the `v-if` panel is in the DOM whenever `open` is true.
+    // 在 post 刷新阶段执行：只要 `open` 为 true，`v-if` 面板此刻已在 DOM 中。
     observer.observe(panel.value!);
   },
   { flush: 'post' }

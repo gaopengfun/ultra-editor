@@ -181,7 +181,7 @@ describe('visibility', () => {
     await nextTick();
     coords.mockClear();
 
-    // Neither event produces a ProseMirror transaction.
+    // 这两个事件都不会产生 ProseMirror 事务。
     window.dispatchEvent(new Event('scroll'));
     window.dispatchEvent(new Event('resize'));
 

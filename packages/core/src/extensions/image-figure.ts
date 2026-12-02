@@ -21,11 +21,10 @@ const JUSTIFY: Record<string, string> = {
 };
 
 /**
- * Mirror `content.css`'s alignment on the editing node view.
+ * 让编辑态的 node view 与 `content.css` 的对齐方式保持一致。
  *
- * The published page floats left/right figures so prose wraps around them; a
- * block-only node view in the editor would show a different layout from the one
- * the author is about to publish. Center and unknown values stay block-level.
+ * 发布后的页面会让左右对齐的 figure 浮动，正文因此能绕排；若编辑态只做块级
+ * 布局，作者看到的排版就会和马上要发布的页面不一样。居中和未知取值仍保持块级。
  */
 function alignContainer(container: HTMLElement, align: string | null): void {
   container.style.justifyContent = align ? (JUSTIFY[align] ?? 'flex-start') : '';

@@ -131,9 +131,8 @@ const onOutside = (event: MouseEvent) => {
   }
 };
 
-// The bubble is `position: fixed` and anchors to viewport coordinates, but
-// scrolling the editor or the page produces no transaction — without this it
-// stays at the coordinates the selection used to have.
+// 气泡是 `position: fixed`，锚定在视口坐标上；但滚动编辑器或页面不会产生
+// 事务——没有这段逻辑，它会一直停在选区原先的坐标处。
 const onViewportChange = () => update();
 
 watch(visible, (value) => {

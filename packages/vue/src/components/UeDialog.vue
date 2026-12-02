@@ -83,7 +83,7 @@ function bind() {
 
 function unbind() {
   window.removeEventListener('keydown', onKey, true);
-  // Hand focus back to whatever opened the dialog.
+  // 把焦点交还给打开对话框的元素。
   lastFocused?.focus?.();
   lastFocused = null;
   emit('closed');
@@ -94,18 +94,17 @@ watch(
   (open) => (open ? bind() : unbind())
 );
 
-// A dialog can be created already open — the cropper mounts it behind a `v-if`
-// with `modelValue` already true. Without this initial bind the watcher never
-// sees a transition, and the modal loses Escape, the focus trap and initial
-// focus entirely.
+// 对话框可能在创建时就已经打开——裁切器把它放在 `v-if` 后面挂载，且
+// `modelValue` 一开始就是 true。没有这次初始绑定，watcher 永远看不到状态
+// 翻转，模态框会彻底失去 Escape、焦点陷阱和初始焦点。
 onMounted(() => {
   if (props.modelValue) bind();
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey, true);
-  // Closing by unmounting the parent skips the watcher's false branch, but the
-  // focus still belongs back where it came from.
+  // 通过卸载父组件来关闭会跳过 watcher 的 false 分支，但焦点仍应回到它来时的
+  // 位置。
   lastFocused?.focus?.();
   lastFocused = null;
 });

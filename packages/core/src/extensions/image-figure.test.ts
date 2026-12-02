@@ -340,7 +340,7 @@ describe('ImageFigure resize node view', () => {
     expect(container(makeEditor('<img src="/a.png" data-align="middle">'))?.style.justifyContent) //
       .toBe('flex-start');
 
-    // Left/right also float, so prose wraps the same way it will once published.
+    // 左右对齐同时还会浮动，正文的绕排效果与发布后一致。
     expect(container(makeEditor('<img src="/a.png" data-align="left">'))?.style.cssFloat).toBe(
       'left'
     );

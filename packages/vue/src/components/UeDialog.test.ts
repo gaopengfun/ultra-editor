@@ -104,8 +104,8 @@ describe('UeDialog', () => {
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false]);
   });
 
-  // The cropper mounts the dialog behind a `v-if` with modelValue already true,
-  // so the false→true watcher transition never happens.
+  // 裁切器把对话框放在 `v-if` 后面挂载，且 modelValue 一开始就是 true，
+  // 所以 watcher 永远等不到 false→true 的翻转。
   it('wires Escape and initial focus when created already open', async () => {
     wrapper = mount(UeDialog, {
       props: { modelValue: true, title: '裁切' },

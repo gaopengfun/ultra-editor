@@ -15,11 +15,10 @@
   font-family: var(--ue-font);
   line-height: 1.75;
   word-break: break-word;
-  /* Enclose floated `data-align="left|right"` figures and stop over-wide author
-     content from breaking the host page. `overflow-x` establishes a BFC — so the
-     floats stay contained — and scrolls the rare too-wide element. The editor
-     surface already has this implicitly: its `overflow-y: auto` (editor.css)
-     forces `overflow-x` to `auto`; the bare reading view has no such rule. */
+  /* 包住左右浮动的 `data-align="left|right"` figure，并阻止过宽的作者内容撑坏
+     宿主页面。`overflow-x` 会建立 BFC——浮动能被包含住——同时让少数过宽元素
+     可滚动。编辑区本来就有这个效果：它的 `overflow-y: auto`（editor.css）会
+     把 `overflow-x` 变成 `auto`；而单独的阅读视图没有这条规则。 */
   overflow-x: auto;
 }
 
@@ -65,11 +64,10 @@
   text-underline-offset: 2px;
 }
 
-/* `list-style-type` is stated explicitly — never inherited from the UA default:
-   a host-page CSS reset (Tailwind preflight sets `list-style: none` on every
-   `ul`/`ol`) has lower specificity than `.ue-content ul`, so our margin and
-   padding survive it while `list-style: none` would go unopposed, silently
-   dropping every marker and leaving lists visually identical to paragraphs. */
+/* 显式声明 `list-style-type`，绝不依赖 UA 默认值：宿主页面的 CSS reset
+   （Tailwind preflight 会给每个 `ul`/`ol` 设 `list-style: none`）优先级低于
+   `.ue-content ul`，于是我们的 margin 和 padding 能留下来，`list-style: none`
+   却无人对抗，静默丢掉所有标记，让列表看起来和段落一模一样。 */
 .ue-content ul,
 .ue-content ol {
   margin: 0.75em 0;
@@ -84,8 +82,7 @@
   list-style-type: decimal;
 }
 
-/* Nested levels keep the classic disc → circle → square progression so depth
-   stays readable. */
+/* 嵌套层级沿用经典的 disc → circle → square 递进，让深度仍然可读。 */
 .ue-content ul ul {
   list-style-type: circle;
 }

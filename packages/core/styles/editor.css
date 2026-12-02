@@ -171,8 +171,8 @@
 }
 
 .ue-popover__panel {
-  /* Viewport-relative so an ancestor's `overflow: hidden` cannot clip it; the
-     component clamps it with useFloating. */
+  /* 相对视口定位，祖先的 `overflow: hidden` 就无法裁掉它；组件再用 useFloating
+     夹取位置。 */
   position: fixed;
   z-index: 3000;
   padding: 10px;

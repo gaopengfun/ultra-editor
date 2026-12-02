@@ -89,8 +89,8 @@ describe('createAnthropicProvider', () => {
     expect(headers['anthropic-dangerous-direct-browser-access']).toBe('true');
     const body = JSON.parse(captured?.init.body as string);
     expect(body.model).toBe('claude-x');
-    // Messages API requires both; without `stream` the server answers with one
-    // JSON document and `readSSE` yields nothing at all.
+    // Messages API 两者都必需；没有 `stream` 时服务器只返回一份 JSON 文档，
+    // `readSSE` 什么都产不出来。
     expect(body.stream).toBe(true);
     expect(body.max_tokens).toBe(2048);
     expect(body.system).toContain('writing assistant');

@@ -9,8 +9,7 @@ export default defineConfig({
   build: {
     target: 'es2022',
     sourcemap: true,
-    // Watch mode runs vue-tsc alongside Vite; clearing dist would delete the
-    // declarations it just wrote.
+    // watch 模式会让 vue-tsc 与 Vite 并行；清空 dist 会删掉它刚写出的声明文件。
     emptyOutDir: !process.env.ULTRA_WATCH,
     cssCodeSplit: false,
     lib: {

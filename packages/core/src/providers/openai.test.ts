@@ -80,7 +80,7 @@ describe('createOpenAIProvider', () => {
 
     expect(captured?.url).toBe('https://proxy.test/v1/chat/completions');
     expect(captured?.init.method).toBe('POST');
-    // The stop button is only honest if the caller's signal reaches fetch.
+    // 只有调用方的 signal 真正传到 fetch，停止按钮才名副其实。
     expect(captured?.init.signal).toBe(controller.signal);
     const headers = captured?.init.headers as Record<string, string>;
     expect(headers.Authorization).toBe('Bearer secret');

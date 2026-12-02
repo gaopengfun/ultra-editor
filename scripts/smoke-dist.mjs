@@ -7,10 +7,9 @@ import { resolve } from 'node:path';
 const require = createRequire(import.meta.url);
 const root = resolve(import.meta.dirname, '..');
 /**
- * Resolve the way a consumer does. `packages/vue` is the workspace package that
- * depends on `@ultra-editor/core`, so bare specifiers go through its
- * `node_modules` links and the packages' `exports` maps — unlike an absolute
- * path to `dist/`, which bypasses `exports` entirely.
+ * 按使用方的方式解析。`packages/vue` 是工作区里依赖 `@ultra-editor/core` 的包，
+ * 所以裸模块说明符会经过它的 `node_modules` 链接和包的 `exports` 映射——而
+ * 指向 `dist/` 的绝对路径会完全绕过 `exports`。
  */
 const fromConsumer = createRequire(resolve(root, 'packages/vue/package.json'));
 
@@ -47,8 +46,8 @@ for (const entry of entries) {
   assert.ok(cjs[entry.exportName], `${entry.name} CJS export is missing`);
 }
 
-// Every public subpath has to resolve through `exports`, not just load from a
-// path this script guessed. Missing/renamed keys fail here, before publish.
+// 每个公开子路径都必须通过 `exports` 解析，而不能只是从脚本猜出来的路径加载。
+// 缺失或改名的键会在这里、发布之前就失败。
 for (const specifier of [
   '@ultra-editor/core',
   '@ultra-editor/core/lean',
@@ -61,7 +60,7 @@ for (const specifier of [
   await exists(fromConsumer.resolve(specifier));
 }
 
-// Every `exports` target — including the `types` condition — must exist.
+// 每个 `exports` 目标——包括 `types` 条件——都必须存在。
 async function assertExportTargets(packageDir) {
   const pkg = JSON.parse(await readFile(resolve(root, packageDir, 'package.json'), 'utf8'));
   const check = async (target) => {
@@ -75,7 +74,7 @@ async function assertExportTargets(packageDir) {
 await assertExportTargets('packages/core');
 await assertExportTargets('packages/vue');
 
-// The stylesheet is published as source: its own `@import` graph has to hold.
+// 样式表以源码形式发布：它自己的 `@import` 依赖图必须完整。
 const stylesDir = resolve(root, 'packages/core/styles');
 const indexCss = await readFile(resolve(stylesDir, 'index.css'), 'utf8');
 for (const match of indexCss.matchAll(/@import\s+['"]([^'"]+)['"]/g)) {
@@ -95,9 +94,8 @@ for (const [provider, exportName] of [
   assert.equal(typeof cjs[exportName], 'function', `${provider} CJS factory is missing`);
 }
 
-// The `lean` entry must keep the grammar catalogue behind a dynamic chunk, and
-// that chunk must actually run — a missing or broken chunk would otherwise only
-// surface when an editor mounts in a real app.
+// `lean` 入口必须把语法目录留在动态 chunk 里，而且那个 chunk 必须真能运行——
+// 否则缺失或损坏的 chunk 只会在真实应用挂载编辑器时才暴露。
 const coreDist = resolve(root, 'packages/core/dist');
 const coreDistFiles = await readdir(coreDist);
 assert.ok(

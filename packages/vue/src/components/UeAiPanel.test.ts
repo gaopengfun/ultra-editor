@@ -389,12 +389,11 @@ describe('placement', () => {
     trigger!([], {} as ResizeObserver);
     await nextTick();
 
-    // jsdom has no layout: the panel measures 0×0, so the anchor's own margin
-    // is what the clamp settles on.
+    // jsdom 没有布局：面板量出来是 0×0，所以夹取最终只落在锚点自身的边距上。
     expect(panel()?.style.left).toBe('16px');
     expect(panel()?.style.top).toBe('16px');
 
-    // A resize callback can outlive the panel; the next measure finds nothing.
+    // resize 回调可能比面板活得更久；下一次测量找不到任何东西。
     controller.discard();
     await nextTick();
     trigger!([], {} as ResizeObserver);

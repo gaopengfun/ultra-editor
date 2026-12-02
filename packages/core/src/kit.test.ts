@@ -421,8 +421,8 @@ describe('slash palette wiring', () => {
     expect(() => options.onAI('continue')).not.toThrow();
   });
 
-  // Every built-in entry must correspond to a command the kit actually registered;
-  // Tiptap throws on an unknown command instead of ignoring it.
+  // 每个内置条目都必须对应 kit 实际注册的命令；
+  // Tiptap 遇到未知命令会抛错，而不是忽略。
   it.each([
     ['table', { table: false }],
     ['columns', { columns: false }],

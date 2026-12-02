@@ -111,7 +111,7 @@ describe('slash item filtering', () => {
     ui.editor.commands.setTextSelection(1);
     await ui.type('/h1');
 
-    // Typing in a code block must not offer commands that would restructure it.
+    // 在代码块里输入时，不能提供会重构该代码块的命令。
     expect(ui.opened()).toBe(false);
     expect(ui.editor.getText()).toContain('/h1');
   });
