@@ -79,8 +79,13 @@ function replaceCodeSpans(text: string, frozen: Frozen): string {
   let cursor = 0;
   for (let index = 0; index < runs.length; ) {
     const run = runs[index];
-    // 反斜杠只转义开头的反引号，不转义结尾的反引号。
-    if (run.start > 0 && text[run.start - 1] === '\\') {
+    // 反斜杠只转义开头的反引号，不转义结尾的反引号；且只有奇数个前置反斜杠
+    // 才算转义——`\\` 先互相转义成一个字面反斜杠，其后的反引号仍能开代码段。
+    let backslashes = 0;
+    for (let before = run.start - 1; before >= 0 && text[before] === '\\'; before -= 1) {
+      backslashes += 1;
+    }
+    if (backslashes % 2 === 1) {
       index += 1;
       continue;
     }
@@ -130,8 +135,9 @@ const DEST = String.raw`(?:${CHAR}|${NESTED})*`;
 const TITLE = String.raw`(?:\s+"((?:\\.|[^"\\])*)")?`;
 const TAIL = String.raw`${TITLE}\s*\)`;
 
-const IMAGE = new RegExp(String.raw`!\[([^\]]*)\]\(\s*(<[^>]*>|${DEST})${TAIL}`, 'g');
-const LINK = new RegExp(String.raw`\[([^\]]*)\]\(\s*(<[^>]*>|${DEST})${TAIL}`, 'g');
+// 标签本身由 `replaceNodes` 按方括号深度配对取出，这里只负责 `](` 之后的部分；
+// sticky 锚定在闭合 `]` 的下一个字符上，和旧正则的 `\]\(` 等价。
+const PARTS = new RegExp(String.raw`\(\s*(<[^>]*>|${DEST})${TAIL}`, 'y');
 
 /** `<...>` is the escape hatch for a URL containing spaces or parentheses. */
 const bareUrl = (url: string) =>
@@ -144,6 +150,58 @@ const bareUrl = (url: string) =>
  * 最终的 `Frozen.resolve` 会还原成一个反斜杠。
  */
 const unescapeTitle = (title: string) => title.replace(/\\"/g, '"');
+
+/**
+ * 一趟扫描，替换某一类节点（图片 `![` 或链接 `[`）。
+ *
+ * 标签用方括号深度配对而不是 `[^\]]*`：`[see [1]](url)` 里第一个 `]` 属于
+ * 内层方括号，提前截断会让整个链接退回字面文本。开括号压栈、闭括号弹栈，
+ * 一趟扫描保持线性。
+ *
+ * 内层节点先命中并写入输出。若外层标签跨过了这段已产出的 HTML（链接不能
+ * 嵌套链接，图片也不能嵌在自己的替代文本里），就放弃这次配对让外层退回
+ * 字面文本——否则外层会用源码切片重拼一遍，把内层节点弄丢。
+ */
+function replaceNodes(
+  text: string,
+  image: boolean,
+  render: (label: string, target: string, title: string | undefined, match: string) => string
+): string {
+  const openers: Array<{ at: number; image: boolean }> = [];
+  let out = '';
+  let cursor = 0;
+  let at = 0;
+  while (at < text.length) {
+    const char = text[at];
+    if (char === '[') {
+      // 紧邻的 `!` 决定这个方括号是图片标记还是普通链接。
+      openers.push({ at, image: text[at - 1] === '!' });
+      at += 1;
+      continue;
+    }
+    if (char === ']') {
+      const opener = openers.pop();
+      if (opener && opener.image === image) {
+        PARTS.lastIndex = at + 1;
+        const parts = PARTS.exec(text);
+        const start = opener.image ? opener.at - 1 : opener.at;
+        if (parts && start >= cursor) {
+          const end = at + 1 + parts[0].length;
+          const label = text.slice(opener.at + 1, at);
+          out +=
+            text.slice(cursor, start) + render(label, parts[1], parts[2], text.slice(start, end));
+          cursor = end;
+          at = end;
+          continue;
+        }
+      }
+      at += 1;
+      continue;
+    }
+    at += 1;
+  }
+  return out + text.slice(cursor);
+}
 
 /** 正则 `\S` 的逐字符版本；字符串结束不算一个非空白字符。 */
 const isNonSpace = (text: string, at: number) => at < text.length && !/\s/.test(text[at]);
@@ -269,7 +327,7 @@ export function inlineToHTML(source: string): string {
 
   text = text.replace(BACKSLASH_ESCAPE, (_match, char: string) => frozen.add(escapeHTML(char)));
 
-  text = text.replace(IMAGE, (match, alt: string, src: string, title: string | undefined) => {
+  text = replaceNodes(text, true, (alt, src, title, match) => {
     const url = bareUrl(src);
     // 编辑器允许尚未选图的图片节点，序列化出来就是 `![]()`；空 destination
     // 必须还原成空 src 的图片节点，不能退回成字面文本而丢掉节点。
@@ -280,7 +338,7 @@ export function inlineToHTML(source: string): string {
     return frozen.add(`<img ${attrs.join(' ')}>`);
   });
 
-  text = text.replace(LINK, (match, label: string, href: string, title: string | undefined) => {
+  text = replaceNodes(text, false, (label, href, title, match) => {
     const url = bareUrl(href);
     if (!url || !isSafeLinkUrl(url)) return frozen.add(escapeHTML(match));
     const attrs = [`href="${escapeHTML(url)}"`];

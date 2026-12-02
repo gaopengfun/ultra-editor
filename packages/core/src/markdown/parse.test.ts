@@ -65,6 +65,15 @@ describe('inline markdown', () => {
     expect(inlineToHTML('a \\\\ b')).toBe('a \\ b');
   });
 
+  it('偶数个反斜杠后的代码段仍解析', () => {
+    // 两个反斜杠先互相转义成一个字面反斜杠，其后的反引号仍是代码段开符。
+    expect(markdownToHTML('a\\\\`x`')).toBe('<p>a\\<code>x</code></p>');
+    // 奇数个（这里一个）才转义开符，整段保持字面文本。
+    expect(markdownToHTML('a\\`x`')).toBe('<p>a`x`</p>');
+    // 串首没有字符可回溯时同样按奇偶判断。
+    expect(inlineToHTML('\\\\`x`')).toBe('\\<code>x</code>');
+  });
+
   it('builds links and images, and lets a label carry emphasis', () => {
     expect(inlineToHTML('[a](https://x.com)')).toBe('<a href="https://x.com">a</a>');
     expect(inlineToHTML('[**a**](https://x.com)')).toBe(
@@ -74,6 +83,32 @@ describe('inline markdown', () => {
     expect(inlineToHTML('![](/a.png)')).toBe('<img src="/a.png">');
     expect(inlineToHTML('![a](/a.png "t")')).toBe('<img src="/a.png" alt="a" title="t">');
     expect(inlineToHTML('[a](https://x.com "t")')).toBe('<a href="https://x.com" title="t">a</a>');
+  });
+
+  it('链接标签允许一层嵌套方括号', () => {
+    // `[1]` 里的 `]` 是标签内部的方括号，不能被当作标签结尾提前截断。
+    expect(markdownToHTML('[see [1]](https://x.com)')).toBe(
+      '<p><a href="https://x.com">see [1]</a></p>'
+    );
+    expect(inlineToHTML('![see [1]](/a.png)')).toBe('<img src="/a.png" alt="see [1]">');
+  });
+
+  it('没有 destination 的方括号保持字面文本', () => {
+    expect(inlineToHTML('[a] b')).toBe('[a] b');
+    expect(inlineToHTML('a]b')).toBe('a]b');
+    expect(inlineToHTML('[see [1]]')).toBe('[see [1]]');
+  });
+
+  it('链接不能嵌套链接，内层成链而外层退回字面文本', () => {
+    expect(inlineToHTML('[a [b](https://y.com)](https://x.com)')).toBe(
+      '[a <a href="https://y.com">b</a>](https://x.com)'
+    );
+  });
+
+  it('链接标签里的图片仍会被渲染', () => {
+    expect(inlineToHTML('[![a](/a.png)](https://x.com)')).toBe(
+      '<a href="https://x.com"><img src="/a.png" alt="a"></a>'
+    );
   });
 
   it('reads an escaped quote inside a link or image title', () => {
