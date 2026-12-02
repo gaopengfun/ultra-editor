@@ -349,6 +349,9 @@ const editor = useEditor({
     }
   },
   onUpdate: ({ transaction }) => {
+    // insert 生成期间文档里是未决的模型输出。任何落在这里的普通事务都不能
+    // 把它当成正文交给宿主——丢弃生成后不会再补发 emit，v-model 会永久滞留。
+    if (ai.locked.value) return;
     // A runtime-options refresh — a locale change, or grammars arriving and
     // forcing a repaint — rewrites no content. Emitting there would hand the host
     // a `change` for a document nobody touched, and mark a pristine draft dirty.
@@ -360,6 +363,10 @@ const editor = useEditor({
 // `t` is passed as the ref, not its current value: the AI panel's strings have to
 // follow a locale change like every other component's do.
 const ai = useAi(editor, provider, t, toRef(props, 'locale'), () => props.editable);
+
+// chrome 的每个写入口都会把文档（含未决的生成文本）推给宿主，所以 insert
+// 生成期间整体收起，而不是留着按钮等人点了才发现写不进去。
+const chromeInteractive = computed(() => props.editable && !ai.locked.value);
 
 watch(t, () => {
   const instance = editor.value;
@@ -877,7 +884,7 @@ defineExpose({
     :style="{ '--ue-min-height': minHeight, '--ue-max-height': maxHeight }"
   >
     <UeToolbar
-      v-if="editor && toolbar && editable"
+      v-if="editor && toolbar && chromeInteractive"
       :editor="editor"
       :color="currentColor"
       :has-a-i="hasAI"
@@ -966,7 +973,7 @@ defineExpose({
     />
 
     <UeBubbleMenu
-      v-if="editor && editable"
+      v-if="editor && chromeInteractive"
       :editor="editor"
       :tasks="aiTasks"
       :has-a-i="hasAI"

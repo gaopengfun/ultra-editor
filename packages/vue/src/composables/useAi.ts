@@ -1,4 +1,4 @@
-import { onScopeDispose, reactive, type Ref } from 'vue';
+import { onScopeDispose, reactive, shallowRef, type Ref } from 'vue';
 import type { Editor } from '@tiptap/vue-3';
 import type { Transaction } from '@tiptap/pm/state';
 import {
@@ -75,6 +75,13 @@ interface Target {
 
 export interface AIController {
   state: AIPanelState;
+  /**
+   * 文档是否被一次 insert 生成占着（只读语义）。
+   *
+   * insert 会把未决的模型输出直接写进文档，所以宿主 chrome 必须据此收起一切
+   * 会写文档的入口；transform 只把结果流进面板，不锁。
+   */
+  locked: Ref<boolean>;
   start: (task: AITask) => void;
   submit: () => void;
   stop: () => void;
@@ -112,7 +119,8 @@ export function useAi(
   let run: AIRun | null = null;
   let target: Target | null = null;
   let context = '';
-  let locked = false;
+  // 模板要跟着生成状态重渲染，所以锁必须是响应式的；宿主只读，写入口留在本文件。
+  const locked = shallowRef(false);
   let lockedEditor: Editor | null = null;
   let watchedEditor: Editor | null = null;
   let renderFrame: number | null = null;
@@ -228,13 +236,13 @@ export function useAi(
   function lockEditor(on: boolean) {
     const instance = editor.value;
     if (on) {
-      locked = true;
+      locked.value = true;
       lockedEditor = instance!;
       instance!.setEditable(false);
       return;
     }
-    if (!locked) return;
-    locked = false;
+    if (!locked.value) return;
+    locked.value = false;
     // Restore what the host currently wants, not what was true when we locked —
     // `editable` may have been switched to false while the model was writing.
     const targetEditor = lockedEditor!;
@@ -400,8 +408,10 @@ export function useAi(
 
     if (state.mode === 'insert') {
       flushPendingRender(generation);
-      instance.commands.aiStreamAccept();
+      // 先解锁再接受：`aiStreamAccept` 的第二笔事务是一次普通编辑，会经过
+      // `onUpdate` 的锁守卫；锁着接受的话宿主永远收不到最终文档。
       lockEditor(false);
+      instance.commands.aiStreamAccept();
       cleanup();
       return;
     }
@@ -462,5 +472,5 @@ export function useAi(
     lockEditor(false);
   });
 
-  return { state, start, submit, stop, retry, accept, discard };
+  return { state, locked, start, submit, stop, retry, accept, discard };
 }

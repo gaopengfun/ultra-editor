@@ -255,12 +255,39 @@ describe('useAi — writing into the document', () => {
 
     ai.start('continue');
     expect(editor.value?.isEditable).toBe(false);
+    // 宿主 chrome 也读这个只读语义的锁来判断是否还该可点。
+    expect(ai.locked.value).toBe(true);
 
     await step.emit('内容');
     await step.end();
     ai.accept();
 
     expect(editor.value?.isEditable).toBe(true);
+    expect(ai.locked.value).toBe(false);
+  });
+
+  it('never locks for a transform, which only reads the document', async () => {
+    const step = stepProvider();
+    const { ai, select } = harness('<p>第一段落</p>', step.provider);
+
+    select(1, 5);
+    ai.start('improve');
+
+    expect(ai.locked.value).toBe(false);
+
+    await step.end();
+  });
+
+  it('releases the lock when an insert generation is discarded', async () => {
+    const step = stepProvider();
+    const { ai } = harness('<p>正文</p>', step.provider);
+
+    ai.start('continue');
+    expect(ai.locked.value).toBe(true);
+
+    ai.discard();
+
+    expect(ai.locked.value).toBe(false);
   });
 
   it('unlocks to what the host wants now, not to what was true when it locked', async () => {

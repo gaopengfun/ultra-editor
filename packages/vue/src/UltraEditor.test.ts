@@ -2028,6 +2028,43 @@ describe('AI', () => {
     expect(aiPanel()).not.toBeNull();
   });
 
+  it('takes the toolbar and the selection bubble away while an insert generation owns the document', async () => {
+    const stream = paced(['生成的']);
+    await mountEditor({ ai: { provider: stream.provider } });
+    expect(wrapper.find('.ue-toolbar').exists()).toBe(true);
+    expect(wrapper.findComponent({ name: 'UeBubbleMenu' }).exists()).toBe(true);
+
+    api().runAI('continue');
+    await nextTick();
+
+    // 生成的临时文本就写在文档里，任何 chrome 写入都会把它当成正文交给宿主。
+    expect(wrapper.find('.ue-toolbar').exists()).toBe(false);
+    expect(wrapper.findComponent({ name: 'UeBubbleMenu' }).exists()).toBe(false);
+
+    await stream.next();
+    await vi.waitFor(() => expect(panelButton('接受')).toBeDefined());
+    panelButton('接受')?.click();
+    await flush();
+
+    expect(wrapper.find('.ue-toolbar').exists()).toBe(true);
+    expect(wrapper.findComponent({ name: 'UeBubbleMenu' }).exists()).toBe(true);
+  });
+
+  it('does not hand the provisional AI text to the host when an ordinary write lands mid-generation', async () => {
+    const stream = paced(['生成的']);
+    await mountEditor({ modelValue: '<p>正文</p>', ai: { provider: stream.provider } });
+
+    api().runAI('continue');
+    await nextTick();
+
+    // 工具栏已经撤掉，但旧按钮的事件或宿主自己派发的命令仍可能落在锁定期间的
+    // 文档上；这样的事务不得把未决的生成结果当成正文 emit 给宿主。
+    editor.commands.toggleHeading({ level: 1 });
+    await nextTick();
+
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined();
+  });
+
   it('collapses an accepted generation into a single undo step', async () => {
     await mountEditor({
       modelValue: '<p>正文</p>',
