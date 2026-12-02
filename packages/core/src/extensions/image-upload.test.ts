@@ -379,6 +379,26 @@ describe('ImageUpload rejection', () => {
     expect(placeholders(editor)).toBe(0);
   });
 
+  // onError 是宿主代码：它抛错不能让筛选短路，否则同批里合法的那张也不会
+  // 上传，占位符和文档就此停在半路。
+  it('滤镜回调抛错后仍上传同批的其余文件', async () => {
+    const throwingOnError = vi.fn(() => {
+      throw new Error('host error');
+    });
+    const editor = makeEditor({ upload: { upload }, onUploadError: throwingOnError });
+
+    editor.commands.uploadImages([
+      new File(['hi'], 'a.txt', { type: 'text/plain' }),
+      imageFile('ok.png')
+    ]);
+    await flush();
+
+    expect(throwingOnError).toHaveBeenCalledWith(expect.objectContaining({ code: 'unsupported' }));
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(editor.getHTML()).toContain('src="https://cdn.test/a.png"');
+    expect(placeholders(editor)).toBe(0);
+  });
+
   it('respects a narrowed accept list', async () => {
     const editor = makeEditor({
       upload: { upload, accept: ['image/png'] },

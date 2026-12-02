@@ -316,13 +316,22 @@ function filterUploadFiles(
 ): { accepted: File[]; max: string } {
   const maxSize = typeof options.maxSize === 'function' ? options.maxSize() : options.maxSize;
   const max = formatSize(maxSize);
+  // 回调是宿主代码，抛错不能中断筛选：否则后面的文件不再判定，微任务里的
+  // upload 也永远启动不了，占位符和文档状态会停在半路。取舍同 finishUpload。
+  const report = (error: UploadError) => {
+    try {
+      options.onError?.(error);
+    } catch {
+      // 吞掉宿主错误，保住上传流程。
+    }
+  };
   const accepted = files.filter((file) => {
     if (!isAcceptedFile(file, options.accept)) {
-      options.onError?.({ code: 'unsupported', file, size: formatSize(file.size), max });
+      report({ code: 'unsupported', file, size: formatSize(file.size), max });
       return false;
     }
     if (file.size > maxSize) {
-      options.onError?.({ code: 'too-large', file, size: formatSize(file.size), max });
+      report({ code: 'too-large', file, size: formatSize(file.size), max });
       return false;
     }
     return true;

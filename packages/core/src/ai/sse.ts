@@ -97,7 +97,9 @@ export async function assertOk(response: Response): Promise<void> {
  */
 export async function assertEventStream(response: Response): Promise<void> {
   const contentType = response.headers.get('content-type');
-  if (contentType?.includes('text/event-stream')) return;
+  // 媒体类型大小写不敏感：网关完全可能回 `Text/Event-Stream`，按原样比较
+  // 会把一份真正的事件流当成 JSON 拒掉。
+  if (contentType?.toLowerCase().includes('text/event-stream')) return;
   const detail = await readErrorDetail(response);
   throw new Error(`ai-non-streaming-response: ${detail}`);
 }

@@ -281,6 +281,14 @@ describe('assertEventStream', () => {
     await expect(assertEventStream(response)).resolves.toBeUndefined();
   });
 
+  it('识别大小写不同的事件流 content-type', async () => {
+    // 媒体类型按 RFC 9110 大小写不敏感，不能只认全小写。
+    const response = new Response('', {
+      headers: { 'content-type': 'Text/Event-Stream; charset=utf-8' }
+    });
+    await expect(assertEventStream(response)).resolves.toBeUndefined();
+  });
+
   it('throws with a body detail truncated to 300 chars for a JSON response', async () => {
     // 网关忽略了 `stream: true`：回一份 JSON 文档而不是事件流。
     const response = new Response('j'.repeat(500), {
