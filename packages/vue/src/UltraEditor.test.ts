@@ -2182,6 +2182,8 @@ describe('AI', () => {
     editor.commands.toggleHeading({ level: 1 });
     await nextTick();
 
+    // 先确认这笔写入真的落进了文档，否则“没有 emit”可能只是因为命令根本没生效。
+    expect(editor.getHTML()).toContain('<h1>');
     expect(wrapper.emitted('update:modelValue')).toBeUndefined();
   });
 

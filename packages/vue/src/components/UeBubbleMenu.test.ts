@@ -427,7 +427,9 @@ describe('AI menu', () => {
     press(aiButton());
     await nextTick();
 
-    press(menuItems().find((item) => item.textContent?.trim() === '翻译'));
+    const translate = menuItems().find((item) => item.textContent?.trim() === '翻译');
+    expect(translate).toBeDefined();
+    press(translate);
     await nextTick();
 
     expect(wrapper.emitted('ai')).toEqual([['translate']]);
@@ -481,7 +483,9 @@ describe('AI menu', () => {
 
     // 不 await：让 DOM 留在原地，复现“塌缩后仍能点到旧菜单项”的那一帧。
     editor.commands.setTextSelection({ from: 2, to: 2 });
-    press(menuItems().find((item) => item.textContent?.trim() === '翻译'));
+    const translate = menuItems().find((item) => item.textContent?.trim() === '翻译');
+    expect(translate).toBeDefined();
+    press(translate);
     await nextTick();
 
     expect(wrapper.emitted('ai')).toBeUndefined();
@@ -499,7 +503,9 @@ describe('AI menu', () => {
     await nextTick();
 
     editor.commands.setNodeSelection(0);
-    press(menuItems().find((item) => item.textContent?.trim() === '翻译'));
+    const translate = menuItems().find((item) => item.textContent?.trim() === '翻译');
+    expect(translate).toBeDefined();
+    press(translate);
     await nextTick();
 
     expect(wrapper.emitted('ai')).toBeUndefined();
