@@ -1,4 +1,4 @@
-import { Extension } from '@tiptap/core';
+import { Extension, type Editor } from '@tiptap/core';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
@@ -42,26 +42,39 @@ declare module '@tiptap/core' {
   }
 }
 
-interface UploadStart {
+interface UploadRequest {
   files: File[];
 }
 
 interface PlaceholderMeta {
   add?: Array<{ id: symbol; pos: number; side: number }>;
   remove?: symbol[];
-  /**
-   * 由 `uploadImages` 写在 Tiptap 即将 dispatch 的事务上。用数组而不是单个
-   * 请求：一条 chain 可以调用命令多次，它们共享同一个事务，后一次不能覆盖前一次。
-   */
-  starts?: UploadStart[];
 }
 
 interface UploadPluginState {
   decorations: DecorationSet;
-  pending?: UploadStart[];
 }
 
 const uploadKey = new PluginKey<UploadPluginState>('ueImageUpload');
+
+/**
+ * 每个编辑器实例的上传队列，存在插件闭包里而不是事务 meta 里。
+ *
+ * TrailingNode 会在同一次 dispatch 里追加一个事务（文档以标题等非段落节点结尾时），
+ * 而命令链里的多个命令又共享同一个事务——队列放进 meta 会被后来的事务清掉或覆盖，
+ * 导致上传根本不启动。`view.update` 也不保证一个 tick 只跑一次（setEditable /
+ * setOptions 会连续触发），所以队列必须“读取即失效”，不能留在 state 里被重复消费。
+ */
+const uploadQueues = new WeakMap<Editor, UploadRequest[]>();
+
+function uploadQueue(editor: Editor): UploadRequest[] {
+  let queue = uploadQueues.get(editor);
+  if (!queue) {
+    queue = [];
+    uploadQueues.set(editor, queue);
+  }
+  return queue;
+}
 
 function placeholderWidget(): HTMLElement {
   const element = document.createElement('span');
@@ -124,12 +137,12 @@ export const ImageUpload = Extension.create<ImageUploadOptions>({
           // fire real network requests just to answer "is this possible?".
           if (!dispatch) return true;
 
-          // 标记事务而不是吞掉它：chain 里其他命令的编辑仍要 dispatch。
-          // 插件在 Tiptap 应用该事务后启动上传；同一事务可能已排队过其他批次。
-          const queued = (tr.getMeta(uploadKey) as PlaceholderMeta | undefined)?.starts ?? [];
-          tr.setMeta(uploadKey, {
-            starts: [...queued, { files: list }]
-          } satisfies PlaceholderMeta);
+          uploadQueue(editor).push({ files: list });
+          // 只在事务上留一个唤醒标记：队列在插件闭包里，链上的后续命令和
+          // TrailingNode 的追加事务都不会把它覆盖或清空。不能在这里另
+          // dispatch 事务——那会让 CommandManager 随后应用的 tr 与已变换的
+          // state 不匹配（TrailingNode 追加段落时直接抛 RangeError）。
+          tr.setMeta(uploadKey, true);
           return true;
         }
     };
@@ -137,6 +150,7 @@ export const ImageUpload = Extension.create<ImageUploadOptions>({
 
   addProseMirrorPlugins() {
     const options = this.options;
+    const queue = uploadQueue(this.editor);
 
     return [
       new Plugin<UploadPluginState>({
@@ -145,39 +159,44 @@ export const ImageUpload = Extension.create<ImageUploadOptions>({
           init: () => ({ decorations: DecorationSet.empty }),
           apply(tr, current) {
             let next = current.decorations.map(tr.mapping, tr.doc);
-            const meta = tr.getMeta(uploadKey) as PlaceholderMeta | undefined;
-            if (meta?.add && isBrowser()) {
-              const missing = meta.add.filter(
-                ({ id }) => !next.find(undefined, undefined, (spec) => spec.id === id).length
-              );
-              next = next.add(
-                tr.doc,
-                missing.map(({ id, pos, side }) =>
-                  Decoration.widget(pos, placeholderWidget(), { id, side })
-                )
-              );
+            const meta = tr.getMeta(uploadKey) as PlaceholderMeta | true | undefined;
+            if (meta && meta !== true) {
+              if (meta.add && isBrowser()) {
+                const missing = meta.add.filter(
+                  ({ id }) => !next.find(undefined, undefined, (spec) => spec.id === id).length
+                );
+                next = next.add(
+                  tr.doc,
+                  missing.map(({ id, pos, side }) =>
+                    Decoration.widget(pos, placeholderWidget(), { id, side })
+                  )
+                );
+              }
+              if (meta.remove) {
+                meta.remove.forEach((id) => {
+                  next = next.remove(next.find(undefined, undefined, (spec) => spec.id === id));
+                });
+              }
             }
-            if (meta?.remove) {
-              meta.remove.forEach((id) => {
-                next = next.remove(next.find(undefined, undefined, (spec) => spec.id === id));
-              });
-            }
-            // 后续事务会清空请求；此时插件已经把上传排进微任务了。
-            return { decorations: next, pending: meta?.starts };
+            // 触发事务（meta 为 true）只负责唤醒 view.update，插件状态里不再存队列。
+            return { decorations: next };
           }
         },
         view() {
           return {
             update(currentView) {
-              const pending = uploadKey.getState(currentView.state)?.pending;
-              if (!pending?.length) return;
-              // 位置取事务应用后的选区：命令可能在链中间调用，链尾还可能移动选区。
-              const pos = currentView.state.selection.from;
-              // 从微任务里 dispatch：同步启动会在 ProseMirror 自己的 update 中
-              // 再 dispatch 占位符事务。
-              queueMicrotask(() => {
-                if (currentView.isDestroyed) return;
-                pending.forEach(({ files }) => startUploads(currentView, files, options, pos));
+              if (!queue.length) return;
+              // 读取即失效：同一 tick 里可能触发多次 view.update，不清空会重复上传。
+              // 先清空再启动，即使某批文件的 onError 抛错，队列也不会残留。
+              const requests = queue.splice(0);
+              requests.forEach(({ files }) => {
+                // 从微任务里启动：同步启动会在 ProseMirror 自己的 update 中再
+                // dispatch 占位符事务。位置也在这里取——命令可能在链中间执行，
+                // 链尾还可能移动选区，必须等整条链落地后再读。
+                queueMicrotask(() => {
+                  if (currentView.isDestroyed) return;
+                  startUploads(currentView, files, options, currentView.state.selection.from);
+                });
               });
             }
           };

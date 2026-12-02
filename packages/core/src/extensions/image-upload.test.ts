@@ -19,10 +19,14 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function makeEditor(options: UltraKitOptions = {}, content = '<p>正文</p>') {
+function createEditor(options: UltraKitOptions = {}, content = '<p>正文</p>') {
   const element = document.createElement('div');
   document.body.appendChild(element);
-  const editor = new Editor({ element, content, extensions: createUltraKit(options) });
+  return new Editor({ element, content, extensions: createUltraKit(options) });
+}
+
+function makeEditor(options: UltraKitOptions = {}, content = '<p>正文</p>') {
+  const editor = createEditor(options, content);
   // Park the cursor at the end of the paragraph so an upload lands after it.
   editor.commands.setTextSelection(editor.state.doc.content.size - 1);
   return editor;
@@ -188,6 +192,30 @@ describe('ImageUpload commands', () => {
 
     expect(editor.commands.uploadImages([imageFile()])).toBe(false);
     expect(upload).not.toHaveBeenCalled();
+  });
+
+  it('文档以标题结尾时的首个 uploadImages 仍会上传', async () => {
+    // StarterKit 的 TrailingNode 会在同一次 dispatch 里追加一个段落事务；
+    // 队列若存在事务 meta 里，那次追加会把它清掉，上传永远不会启动。
+    // 这里不能用 makeEditor：它做 setTextSelection 会先触发 TrailingNode 补段落。
+    const editor = createEditor({ upload: { upload } }, '<h2>标题</h2>');
+
+    editor.commands.uploadImages([imageFile()]);
+    await flush();
+
+    expect(upload).toHaveBeenCalledTimes(1);
+  });
+
+  it('uploadImages 与 setEditable 同 tick 只上传一次', async () => {
+    // setEditable 会在同一 tick 里多次触发 view.update；同一队列只能被消费一次。
+    const editor = makeEditor({ upload: { upload } }, '<p>x</p>');
+
+    editor.commands.uploadImages([imageFile()]);
+    editor.setEditable(false);
+    await flush();
+
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(editor.getHTML().match(/<img/g)).toHaveLength(1);
   });
 });
 
