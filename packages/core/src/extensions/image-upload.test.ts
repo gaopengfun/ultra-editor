@@ -215,7 +215,9 @@ describe('ImageUpload commands', () => {
     await flush();
 
     expect(upload).toHaveBeenCalledTimes(1);
-    expect(editor.getHTML().match(/<img/g)).toHaveLength(1);
+    // 落定前编辑器已转只读：不再写文档（C3），但队列仍然只消费一次。
+    expect(editor.getHTML()).not.toContain('<img');
+    expect(placeholders(editor)).toBe(0);
   });
 });
 
@@ -612,6 +614,78 @@ describe('ImageUpload placeholder', () => {
     expect(html.indexOf('https://cdn.test/first.png')).toBeLessThan(
       html.indexOf('https://cdn.test/second.png')
     );
+  });
+
+  it('上传在途切只读后不写文档，并上报失败', async () => {
+    const pending = deferred<string>();
+    const editor = makeEditor({ upload: { upload: () => pending.promise }, onUploadError });
+    const before = editor.getHTML();
+
+    editor.commands.uploadImages([imageFile()]);
+    await Promise.resolve();
+    expect(placeholders(editor)).toBe(1);
+
+    // 上传还没落地时用户把编辑器切成只读；完成后不能再改只读文档。
+    editor.setEditable(false);
+    pending.resolve('https://cdn.test/x.png');
+    await flush();
+
+    expect(editor.getHTML()).toBe(before);
+    expect(editor.getHTML()).not.toContain('<img');
+    expect(placeholders(editor)).toBe(0);
+    expect(onUploadError).toHaveBeenCalledWith(expect.objectContaining({ code: 'failed' }));
+  });
+
+  it('只读批次失败后释放链，恢复可编辑时同位置后一批仍能落盘', async () => {
+    const first = deferred<string>();
+    const second = deferred<string>();
+    upload = vi
+      .fn<UploadHandler>()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const editor = makeEditor({ upload: { upload }, onUploadError });
+
+    editor.commands.uploadImages([imageFile('a.png')]);
+    await Promise.resolve();
+    editor.commands.uploadImages([imageFile('b.png')]);
+    await Promise.resolve();
+
+    editor.setEditable(false);
+    first.resolve('https://cdn.test/first.png');
+    await flush();
+    // A 在只读状态下失败，但必须放行链上的那一格。
+    expect(onUploadError).toHaveBeenCalledWith(expect.objectContaining({ code: 'failed' }));
+
+    editor.setEditable(true);
+    second.resolve('https://cdn.test/second.png');
+    await flush();
+
+    expect(editor.getHTML()).toContain('https://cdn.test/second.png');
+    expect(placeholders(editor)).toBe(0);
+  });
+
+  it('占位符被 AI 生成替换后上报失败而不是静默丢图', async () => {
+    const pending = deferred<string>();
+    const editor = makeEditor(
+      { upload: { upload: () => pending.promise }, onUploadError },
+      '<p></p>'
+    );
+
+    editor.commands.uploadImages([imageFile()]);
+    await Promise.resolve();
+    expect(placeholders(editor)).toBe(1);
+
+    // AI 流式生成把空块整块替换掉，落在这个块里的占位符 decoration 随之消失。
+    editor.commands.aiStreamStart();
+    editor.commands.aiStreamSet('生成的内容');
+    expect(placeholders(editor)).toBe(0);
+
+    pending.resolve('https://cdn.test/x.png');
+    await flush();
+
+    expect(editor.getHTML()).not.toContain('<img');
+    expect(placeholders(editor)).toBe(0);
+    expect(onUploadError).toHaveBeenCalledWith(expect.objectContaining({ code: 'failed' }));
   });
 
   it('失败批次会释放链，不阻塞同位置的后一批', async () => {

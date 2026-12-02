@@ -399,7 +399,7 @@ function startUploads(
   const run = slot.tail
     .then(() => ready)
     .then(() => {
-      if (!view.isDestroyed) flushBatch(view, batch);
+      if (!view.isDestroyed) flushBatch(view, batch, options);
     });
   // 链上不能留下拒绝：一次 flush 抛错会让同一位置的后续批次永远等不到前面
   // 的 Promise。release 同时把用完的格子从表里删掉，避免长期存着 File。
@@ -464,9 +464,25 @@ async function finishUpload(
   if (batch.results.size === batch.entries.length) batch.settle();
 }
 
+/** 上传成功却已无处插入（占位符被删、编辑器转只读）：逐张按失败上报，避免静默丢图。 */
+function reportLost(batch: UploadBatch, options: ImageUploadOptions): void {
+  // 只上报真正拿到 URL 的文件：上传失败的那些已由 finishUpload 上报过一次。
+  reportUnplaceable(
+    batch.entries.filter((entry) => batch.results.get(entry.id) != null).map((entry) => entry.file),
+    options
+  );
+}
+
 /** 本批上传全部落定后，按文件顺序插入成功的那些。 */
-function flushBatch(view: EditorView, batch: UploadBatch): void {
+function flushBatch(view: EditorView, batch: UploadBatch, options: ImageUploadOptions): void {
   const ids = batch.entries.map((entry) => entry.id);
+  if (!view.editable) {
+    // 上传在途时编辑器切了只读：dispatch 不受 editable 约束，照样会改只读文档。
+    // 先清占位符再上报；即便宿主回调抛错，链上的 release 也会放行这一格。
+    view.dispatch(view.state.tr.setMeta(uploadKey, { remove: ids } satisfies PlaceholderMeta));
+    reportLost(batch, options);
+    return;
+  }
   // 所有占位符都从同一个位置开始；任意一个都能定位到那里。
   const found = ids.map((id) => placeholderPos(view, id)).find((pos) => pos != null) ?? null;
   // 占位符位置由 DecorationSet 映射得到，理论上总在文档内；再夹一次是为了
@@ -480,9 +496,16 @@ function flushBatch(view: EditorView, batch: UploadBatch): void {
     nodes.push(view.state.schema.nodes.image.create({ src: url, alt: entry.file.name || null }));
   });
 
-  if (at == null || !nodes.length) {
-    // 文档已经改变（或所有上传都失败了）：直接丢掉占位符。
+  if (!nodes.length) {
+    // 所有上传都失败了，finishUpload 已逐张上报；这里只需清掉占位符。
     view.dispatch(view.state.tr.setMeta(uploadKey, { remove: ids } satisfies PlaceholderMeta));
+    return;
+  }
+
+  if (at == null) {
+    // 占位符被第三方事务整块吞掉（AI 流式生成 replaceWith 替换空块）。不退化到
+    // 原位置硬插：那块位置已属于新内容，硬插会把图片塞进刚生成的段落里。
+    reportLost(batch, options);
     return;
   }
 
