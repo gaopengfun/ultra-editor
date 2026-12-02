@@ -43,21 +43,22 @@ declare module '@tiptap/core' {
 }
 
 interface UploadStart {
-  id: symbol;
   files: File[];
-  pos: number;
 }
 
 interface PlaceholderMeta {
   add?: Array<{ id: symbol; pos: number; side: number }>;
   remove?: symbol[];
-  /** Set by `uploadImages` on the transaction Tiptap is about to dispatch. */
-  start?: UploadStart;
+  /**
+   * 由 `uploadImages` 写在 Tiptap 即将 dispatch 的事务上。用数组而不是单个
+   * 请求：一条 chain 可以调用命令多次，它们共享同一个事务，后一次不能覆盖前一次。
+   */
+  starts?: UploadStart[];
 }
 
 interface UploadPluginState {
   decorations: DecorationSet;
-  pending?: UploadStart;
+  pending?: UploadStart[];
 }
 
 const uploadKey = new PluginKey<UploadPluginState>('ueImageUpload');
@@ -123,12 +124,11 @@ export const ImageUpload = Extension.create<ImageUploadOptions>({
           // fire real network requests just to answer "is this possible?".
           if (!dispatch) return true;
 
-          // Mark the transaction instead of suppressing it: a chain must still
-          // dispatch the edits its other commands made. The plugin starts the
-          // uploads once Tiptap has applied this transaction, using the selection
-          // it ends with (and the transaction's own final document).
+          // 标记事务而不是吞掉它：chain 里其他命令的编辑仍要 dispatch。
+          // 插件在 Tiptap 应用该事务后启动上传；同一事务可能已排队过其他批次。
+          const queued = (tr.getMeta(uploadKey) as PlaceholderMeta | undefined)?.starts ?? [];
           tr.setMeta(uploadKey, {
-            start: { id: Symbol('ue-upload-start'), files: list, pos: tr.selection.from }
+            starts: [...queued, { files: list }]
           } satisfies PlaceholderMeta);
           return true;
         }
@@ -162,21 +162,22 @@ export const ImageUpload = Extension.create<ImageUploadOptions>({
                 next = next.remove(next.find(undefined, undefined, (spec) => spec.id === id));
               });
             }
-            // Any later transaction clears the request; the plugin has already
-            // queued the uploads by then.
-            return { decorations: next, pending: meta?.start };
+            // 后续事务会清空请求；此时插件已经把上传排进微任务了。
+            return { decorations: next, pending: meta?.starts };
           }
         },
         view() {
           return {
             update(currentView) {
               const pending = uploadKey.getState(currentView.state)?.pending;
-              if (!pending) return;
-              // Dispatch from a microtask: starting synchronously would dispatch a
-              // placeholder transaction inside ProseMirror's own update.
+              if (!pending?.length) return;
+              // 位置取事务应用后的选区：命令可能在链中间调用，链尾还可能移动选区。
+              const pos = currentView.state.selection.from;
+              // 从微任务里 dispatch：同步启动会在 ProseMirror 自己的 update 中
+              // 再 dispatch 占位符事务。
               queueMicrotask(() => {
                 if (currentView.isDestroyed) return;
-                startUploads(currentView, pending.files, options, pending.pos);
+                pending.forEach(({ files }) => startUploads(currentView, files, options, pos));
               });
             }
           };
@@ -245,12 +246,10 @@ function startUploads(
     } satisfies PlaceholderMeta)
   );
 
-  // Uploads finish in whatever order the network gives them, but the document
-  // has to keep the order the user picked. Results are buffered per batch and
-  // inserted together, in file order, once every upload has settled. Inserting
-  // them one by one cannot guarantee that: at a paragraph edge ProseMirror's
-  // fitter moves each image relative to the shared placeholder position, which
-  // is exactly how the second file used to end up first.
+  // 上传完成的先后取决于网络，但文档必须保持用户选择的顺序。结果按批次缓冲，
+  // 等本批全部落定后再按文件顺序一起插入。逐个插入保证不了顺序：在段落边界，
+  // ProseMirror 的 fitter 会相对于共享的占位符位置移动每张图片，第二个文件
+  // 跑到第一个前面正是这样发生的。
   const batch: UploadBatch = { entries, results: new Map() };
   let next = 0;
   const worker = async () => {
@@ -271,7 +270,7 @@ interface UploadEntry {
 
 interface UploadBatch {
   entries: UploadEntry[];
-  /** `null` marks a failed upload; a missing key means it is still in flight. */
+  /** `null` 表示上传失败；键不存在表示还在进行中。 */
   results: Map<symbol, string | null>;
 }
 
@@ -299,12 +298,12 @@ async function finishUpload(
   flushBatch(view, batch);
 }
 
-/** Once every upload in the batch has settled, insert the successes in file order. */
+/** 本批上传全部落定后，按文件顺序插入成功的那些。 */
 function flushBatch(view: EditorView, batch: UploadBatch): void {
   if (batch.results.size < batch.entries.length) return;
 
   const ids = batch.entries.map((entry) => entry.id);
-  // The placeholders all started at one position; any one of them locates it.
+  // 所有占位符都从同一个位置开始；任意一个都能定位到那里。
   const at = ids.map((id) => placeholderPos(view, id)).find((pos) => pos != null) ?? null;
 
   const nodes: ProseMirrorNode[] = [];
@@ -315,7 +314,7 @@ function flushBatch(view: EditorView, batch: UploadBatch): void {
   });
 
   if (at == null || !nodes.length) {
-    // The document moved on (or every upload failed): just drop the placeholders.
+    // 文档已经改变（或所有上传都失败了）：直接丢掉占位符。
     view.dispatch(view.state.tr.setMeta(uploadKey, { remove: ids } satisfies PlaceholderMeta));
     return;
   }
