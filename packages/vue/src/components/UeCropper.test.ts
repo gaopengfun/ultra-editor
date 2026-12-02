@@ -177,12 +177,25 @@ describe('loading the source', () => {
   it('falls back to a same-origin fetch when the host injects no fetcher', async () => {
     const network = vi
       .spyOn(globalThis, 'fetch')
-      .mockResolvedValue({ blob: async () => new Blob(['x']) } as Response);
+      .mockResolvedValue({ ok: true, blob: async () => new Blob(['x']) } as Response);
 
     await open({ omitFetcher: true });
 
     expect(network).toHaveBeenCalledWith('/photo.png', { credentials: 'same-origin' });
     expect(image()?.src).toMatch(/^blob:/);
+  });
+
+  it('does not treat an HTTP error response as image bytes', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: false,
+      status: 404,
+      blob: async () => new Blob(['not found'])
+    } as Response);
+
+    await open({ omitFetcher: true });
+
+    // 404 的 body 不是图片；改回按 URL 加载，让 <img> 自己决定成败。
+    expect(image()?.src).toContain('/photo.png');
   });
 
   it('shows a placeholder while the bytes are still on their way', async () => {
@@ -267,6 +280,48 @@ describe('loading the source', () => {
     await wrapper.setProps({ modelValue: false });
 
     expect(revoke).not.toHaveBeenCalled();
+  });
+});
+
+describe('a source image that fails to decode', () => {
+  /** 让 fallback 成功、但 <img> 解码失败：模拟 404/损坏文件。 */
+  async function failDecode(fetcher: ImageFetcher = () => Promise.reject(new Error('cors'))) {
+    await open({ fetchImage: fetcher });
+    image()!.dispatchEvent(new Event('error'));
+    await nextTick();
+  }
+
+  it('reports the failure and replaces the preview with an error state', async () => {
+    await failDecode();
+
+    expect(wrapper.emitted('error')).toEqual([['图片加载失败，请重试']]);
+    expect(document.body.querySelector('.ue-crop__error')?.textContent).toContain('图片加载失败');
+    // 空白画布和裁剪框都不该再出现。
+    expect(image()).toBeNull();
+    expect(box()).toBeNull();
+  });
+
+  it('disables rotating and confirming until the image is usable', async () => {
+    await failDecode();
+
+    expect(tool('顺时针旋转 90°')?.disabled).toBe(true);
+    expect(tool('逆时针旋转 90°')?.disabled).toBe(true);
+    expect(footerButton('确定')?.disabled).toBe(true);
+  });
+
+  it('retries the load and clears the error on success', async () => {
+    const fetcher = vi
+      .fn<ImageFetcher>()
+      .mockRejectedValueOnce(new Error('cors'))
+      .mockResolvedValueOnce(new Blob(['ok'], { type: 'image/png' }));
+    await failDecode(fetcher);
+
+    document.body.querySelector<HTMLButtonElement>('.ue-crop__error .ue-btn')!.click();
+    await flushPromises();
+
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(document.body.querySelector('.ue-crop__error')).toBeNull();
+    expect(image()?.src).toMatch(/^blob:/);
   });
 });
 
@@ -384,6 +439,8 @@ describe('the crop box', () => {
   it.each(NUDGED)('keeps the box under the pointer after $name', async ({ apply, expected }) => {
     await open();
     await decode();
+    // 正方形 stage 让 0°/90° 的适配比例都停在 0.5，这里只考察旋转轴映射。
+    stage()!.getBoundingClientRect = () => rect(400, 400);
     drag(handle('se'), -200, -150);
     drag(box(), 100, 75);
     await nextTick();
@@ -471,6 +528,35 @@ describe('rotate, flip and reset', () => {
     await nextTick();
 
     expect(canvas()?.style.transform).toBe('rotate(270deg) scale(1, 1)');
+  });
+
+  it('refits a landscape image to its rotated bounding box', async () => {
+    await open();
+    await decode(800, 600);
+    // 720×288 的 stage：rotation 改变后 scale 必须按旋转后的包围盒重算。
+    stage()!.getBoundingClientRect = () => rect(720, 288);
+
+    tool('顺时针旋转 90°')?.click();
+    await nextTick();
+    // 90°：包围盒 600×800 → scale = 0.36，图片元素按自身 800×600 显示成 288×216。
+    expect(image()?.style.width).toBe('288px');
+    expect(image()?.style.height).toBe('216px');
+
+    // 180°：包围盒回到 800×600 → scale = 0.48；270° 又是 0.36。
+    tool('顺时针旋转 90°')?.click();
+    await nextTick();
+    expect(image()?.style.width).toBe('384px');
+    expect(image()?.style.height).toBe('288px');
+
+    tool('顺时针旋转 90°')?.click();
+    await nextTick();
+    expect(image()?.style.width).toBe('288px');
+    expect(image()?.style.height).toBe('216px');
+
+    tool('顺时针旋转 90°')?.click();
+    await nextTick();
+    expect(image()?.style.width).toBe('384px');
+    expect(image()?.style.height).toBe('288px');
   });
 
   it('comes back to square after four turns', async () => {

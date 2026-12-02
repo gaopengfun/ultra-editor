@@ -68,6 +68,8 @@ export const zhCN = {
   'image.flipV': '垂直翻转',
   'image.reset': '重置',
   'image.exportFailed': '图片导出失败，请重试',
+  'image.loadFailed': '图片加载失败，请重试',
+  'image.retry': '重试',
 
   // columns
   'columns.add': '加一栏',
@@ -205,6 +207,8 @@ export const en: Messages = {
   'image.flipV': 'Flip vertically',
   'image.reset': 'Reset',
   'image.exportFailed': 'Failed to export image, please retry',
+  'image.loadFailed': 'Failed to load image, please retry',
+  'image.retry': 'Retry',
 
   'columns.add': 'Add a column',
   'columns.remove': 'Remove a column',

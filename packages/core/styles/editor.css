@@ -516,6 +516,14 @@
   color: var(--ue-text-muted);
 }
 
+.ue-crop__error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: var(--ue-danger);
+}
+
 .ue-crop__canvas {
   position: relative;
   line-height: 0;
