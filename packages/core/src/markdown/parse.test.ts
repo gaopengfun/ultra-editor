@@ -76,6 +76,28 @@ describe('inline markdown', () => {
     expect(inlineToHTML('[a](https://x.com "t")')).toBe('<a href="https://x.com" title="t">a</a>');
   });
 
+  it('reads an escaped quote inside a link or image title', () => {
+    expect(inlineToHTML('![a](/a.png "say \\"hi\\"")')).toBe(
+      '<img src="/a.png" alt="a" title="say &quot;hi&quot;">'
+    );
+    expect(inlineToHTML('[a](https://x.com "say \\"hi\\"")')).toBe(
+      '<a href="https://x.com" title="say &quot;hi&quot;">a</a>'
+    );
+  });
+
+  it('reads a backslash inside a title', () => {
+    expect(inlineToHTML('[a](https://x.com "a\\\\b")')).toBe(
+      '<a href="https://x.com" title="a\\b">a</a>'
+    );
+  });
+
+  it('builds an image whose destination is empty', () => {
+    expect(inlineToHTML('![占位]()')).toBe('<img src="" alt="占位">');
+    expect(inlineToHTML('![]()')).toBe('<img src="">');
+    // 空 destination 写成 `<>` 时后面仍可以跟标题。
+    expect(inlineToHTML('![占位](<> "t")')).toBe('<img src="" alt="占位" title="t">');
+  });
+
   it('accepts an angle-bracketed URL with spaces in it', () => {
     expect(inlineToHTML('[a](<https://x.com/a b>)')).toBe('<a href="https://x.com/a b">a</a>');
   });

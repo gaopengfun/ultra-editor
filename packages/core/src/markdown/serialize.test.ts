@@ -104,6 +104,15 @@ describe('document to markdown', () => {
     expect(toMarkdown('<p><code>`x`</code></p>')).toBe('`` `x` ``');
   });
 
+  it('writes a link title and reads it back', () => {
+    const html = '<p><a href="https://x.com" title="t">a</a></p>';
+    expect(toMarkdown(html)).toBe('[a](https://x.com "t")');
+    expect(markdownToHTML(toMarkdown(html))).toContain('title="t"');
+
+    const backslash = '<p><a href="https://x.com" title="a\\b">a</a></p>';
+    expect(markdownToHTML(toMarkdown(backslash))).toContain('title="a\\b"');
+  });
+
   it('writes a link with no href as its text', () => {
     const editor = editorWith('<p>文字</p>');
     editor.chain().selectAll().setMark('link', { href: null }).run();
@@ -285,6 +294,13 @@ describe('document to markdown', () => {
     expect(toMarkdown('<img src="/a.png" alt="图" title="标题">')).toBe('![图](/a.png "标题")');
   });
 
+  it('escapes a quote in an image title so the image survives', () => {
+    const markdown = toMarkdown('<img src="/a.png" alt="a" title=\'say "hi"\'>');
+    expect(markdown).toBe('![a](/a.png "say \\"hi\\"")');
+    expect(markdownToHTML(markdown)).toContain('<img');
+    expect(markdownToHTML(markdown)).toContain('title="say &quot;hi&quot;"');
+  });
+
   it('writes an image node that has no source yet', () => {
     const editor = editorWith('<p></p>');
     editor.commands.insertContent({ type: 'image' });
@@ -292,6 +308,26 @@ describe('document to markdown', () => {
     editor.destroy();
 
     expect(markdown).toBe('![]()');
+  });
+
+  it('keeps an image with no source through a round trip', () => {
+    const editor = editorWith('<p></p>');
+    editor.commands.insertContent({ type: 'image', attrs: { alt: '占位' } });
+    const markdown = docToMarkdown(editor.state.doc);
+    editor.destroy();
+
+    expect(markdown).toBe('![占位]()');
+    expect(markdownToHTML(markdown)).toContain('<img');
+  });
+
+  it('writes an empty destination explicitly when the image has a title', () => {
+    const editor = editorWith('<p></p>');
+    editor.commands.insertContent({ type: 'image', attrs: { alt: '占位', title: '待选' } });
+    const markdown = docToMarkdown(editor.state.doc);
+    editor.destroy();
+
+    expect(markdown).toBe('![占位](<> "待选")');
+    expect(markdownToHTML(markdown)).toContain('title="待选"');
   });
 
   it('writes a GFM table', () => {

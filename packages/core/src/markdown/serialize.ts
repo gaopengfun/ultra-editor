@@ -79,6 +79,20 @@ function destination(url: string): string {
 }
 
 /**
+ * A link or image title, escaped so the parser reads the same text back.
+ *
+ * The parser takes everything between the opening and closing quote, so a quote
+ * of the title's own would end it early and leave the rest of the node as loose
+ * text; a trailing backslash could likewise swallow the closing quote. Escaping
+ * both keeps the whole node intact. The parser's backslash pass already turns
+ * `\\` into a placeholder before titles are scanned, so the doubled backslash
+ * survives as one.
+ */
+function escapeTitle(value: string): string {
+  return value.replace(/([\\"])/g, '\\$1');
+}
+
+/**
  * Wrap text in one mark's delimiters.
  *
  * `code` is terminal: Markdown has no way to bold the inside of a code span, so
@@ -97,7 +111,9 @@ function applyMark(mark: Mark, text: string): string {
       // A link mark without an href is a link to nowhere; `[text]()` would only
       // read back as broken syntax, so the text goes out on its own.
       const href = mark.attrs.href as string | null;
-      return href ? `[${text}](${destination(href)})` : text;
+      if (!href) return text;
+      const title = mark.attrs.title as string | null;
+      return `[${text}](${destination(href)}${title ? ` "${escapeTitle(title)}"` : ''})`;
     }
     default:
       // underline, textStyle (colour), and anything a host added: Markdown has no
@@ -166,7 +182,10 @@ function imageMarkdown(node: ProseMirrorNode): string {
   const src = (node.attrs.src as string | null) ?? '';
   const alt = ((node.attrs.caption ?? node.attrs.alt) as string | null) ?? '';
   const title = node.attrs.title as string | null;
-  return `![${escapeInline(alt)}](${destination(src)}${title ? ` "${title}"` : ''})`;
+  // 空 destination 后紧跟标题时，裸写 `( "t")` 会让解析器的 `\s*` 先吞掉
+  // 空格，标题就变成了裸 URL。`<>` 是空目标的显式写法，解析回空串。
+  const dest = destination(src) || (title ? '<>' : '');
+  return `![${escapeInline(alt)}](${dest}${title ? ` "${escapeTitle(title)}"` : ''})`;
 }
 
 /**

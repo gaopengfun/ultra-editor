@@ -125,7 +125,10 @@ function replaceCodeSpans(text: string, frozen: Frozen): string {
 const CHAR = String.raw`[^\s()]`;
 const NESTED = String.raw`\((?:${CHAR}|\(${CHAR}*\))*\)`;
 const DEST = String.raw`(?:${CHAR}|${NESTED})*`;
-const TAIL = String.raw`(?:\s+"([^"]*)")?\s*\)`;
+// 标题里的 `\"` 是转义引号，不能在这里结束标题——否则序列化器写出的整个链接/
+// 图片都退回成字面文本。`\\.` 也接住手写的其他转义。
+const TITLE = String.raw`(?:\s+"((?:\\.|[^"\\])*)")?`;
+const TAIL = String.raw`${TITLE}\s*\)`;
 
 const IMAGE = new RegExp(String.raw`!\[([^\]]*)\]\(\s*(<[^>]*>|${DEST})${TAIL}`, 'g');
 const LINK = new RegExp(String.raw`\[([^\]]*)\]\(\s*(<[^>]*>|${DEST})${TAIL}`, 'g');
@@ -133,6 +136,14 @@ const LINK = new RegExp(String.raw`\[([^\]]*)\]\(\s*(<[^>]*>|${DEST})${TAIL}`, '
 /** `<...>` is the escape hatch for a URL containing spaces or parentheses. */
 const bareUrl = (url: string) =>
   url.startsWith('<') && url.endsWith('>') ? url.slice(1, -1) : url;
+
+/**
+ * 标题里 `\"` 还原成字面引号。
+ *
+ * `\\` 不必在这里处理：`BACKSLASH_ESCAPE` 在链接扫描之前就把它换成了占位符，
+ * 最终的 `Frozen.resolve` 会还原成一个反斜杠。
+ */
+const unescapeTitle = (title: string) => title.replace(/\\"/g, '"');
 
 /** 正则 `\S` 的逐字符版本；字符串结束不算一个非空白字符。 */
 const isNonSpace = (text: string, at: number) => at < text.length && !/\s/.test(text[at]);
@@ -260,10 +271,12 @@ export function inlineToHTML(source: string): string {
 
   text = text.replace(IMAGE, (match, alt: string, src: string, title: string | undefined) => {
     const url = bareUrl(src);
-    if (!url || !isSafeImageUrl(url)) return frozen.add(escapeHTML(match));
+    // 编辑器允许尚未选图的图片节点，序列化出来就是 `![]()`；空 destination
+    // 必须还原成空 src 的图片节点，不能退回成字面文本而丢掉节点。
+    if (!isSafeImageUrl(url)) return frozen.add(escapeHTML(match));
     const attrs = [`src="${escapeHTML(url)}"`];
     if (alt) attrs.push(`alt="${escapeHTML(alt)}"`);
-    if (title) attrs.push(`title="${escapeHTML(title)}"`);
+    if (title) attrs.push(`title="${escapeHTML(unescapeTitle(title))}"`);
     return frozen.add(`<img ${attrs.join(' ')}>`);
   });
 
@@ -271,7 +284,7 @@ export function inlineToHTML(source: string): string {
     const url = bareUrl(href);
     if (!url || !isSafeLinkUrl(url)) return frozen.add(escapeHTML(match));
     const attrs = [`href="${escapeHTML(url)}"`];
-    if (title) attrs.push(`title="${escapeHTML(title)}"`);
+    if (title) attrs.push(`title="${escapeHTML(unescapeTitle(title))}"`);
     return frozen.add(`<a ${attrs.join(' ')}>${emphasize(escapeHTML(label))}</a>`);
   });
 
