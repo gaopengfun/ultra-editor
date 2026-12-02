@@ -154,6 +154,44 @@ describe('document to markdown', () => {
     expect(roundTrip('1. 一\n2.\n3. 三')).toBe('1. 一\n2.\n3. 三');
   });
 
+  it('keeps a rule after an empty leading paragraph inside the item', () => {
+    // 空首段必须独占标记那一行：跟着块写成 `- ---`，解析器会先把它当成
+    // 分隔线（`- ---` 本身就是合法语法），列表和这个空项一起消失。
+    expect(toMarkdown('<ul><li><p></p><hr><p></p></li></ul>')).toBe('-\n  ---');
+    // listItem 的内容表达式是 `paragraph block*`，块不能打头；解析器补一个
+    // 空段落，ProseMirror 才不会把 `---` 挪到列表外面。
+    expect(markdownToHTML('-\n  ---')).toBe('<ul><li><p></p><hr></li></ul>');
+    expect(roundTrip('-\n  ---')).toBe('-\n  ---');
+  });
+
+  it('keeps an ordered item whose first paragraph is empty', () => {
+    expect(toMarkdown('<ol><li><p></p><hr></li></ol>')).toBe('1.\n   ---');
+    expect(roundTrip('1.\n   ---')).toBe('1.\n   ---');
+  });
+
+  it('keeps a nested list after an empty leading paragraph inside the item', () => {
+    const html = '<ul><li><p></p><ul><li><p>b</p></li></ul></li></ul>';
+    expect(toMarkdown(html)).toBe('-\n  - b');
+    expect(markdownToHTML('-\n  - b')).toBe('<ul><li><p></p><ul><li>b</li></ul></li></ul>');
+    expect(roundTrip('-\n  - b')).toBe('-\n  - b');
+  });
+
+  it('keeps an image after an empty leading paragraph inside the item', () => {
+    expect(toMarkdown('<ul><li><p></p><img src="/a.png"></li></ul>')).toBe('-\n  ![](/a.png)');
+    expect(markdownToHTML('-\n  ![](/a.png)')).toBe(
+      '<ul><li><p></p><p><img src="/a.png"></p></li></ul>'
+    );
+    expect(roundTrip('-\n  ![](/a.png)')).toBe('-\n  ![](/a.png)');
+  });
+
+  it('keeps a table after an empty leading paragraph inside the item', () => {
+    const html =
+      '<ul><li><p></p><table><tbody><tr><th><p>甲</p></th></tr></tbody></table></li></ul>';
+    const markdown = '-\n  | 甲 |\n  | --- |';
+    expect(toMarkdown(html)).toBe(markdown);
+    expect(roundTrip(markdown)).toBe(markdown);
+  });
+
   it('round-trips a code block inside a list item without eating its indentation', () => {
     const markdown = '- 说明\n\n  ```py\n  def f():\n      return 1\n  ```';
     expect(roundTrip(markdown)).toBe(markdown);

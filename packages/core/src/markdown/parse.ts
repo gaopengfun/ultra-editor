@@ -442,6 +442,9 @@ function renderList(items: ListItem[], from: number): { html: string; next: numb
         return;
       }
       const nested = renderList(items, block.from);
+      // 空首段后直接跟子列表时，`<li>` 同样缺一个开头的段落；listItem 的
+      // 内容表达式要求以段落开头，否则 ProseMirror 会把子列表挪出列表项。
+      if (!body) body += '<p></p>';
       body += nested.html;
       consumed = nested.next - 1;
     });
@@ -465,13 +468,30 @@ function blocksToHTML(lines: string[], tight = false): string {
   const html: string[] = [];
   let buffer: string[] = [];
   let index = 0;
+  // 紧凑项首行是空的，说明标记后面那个空首段真实存在（序列化器用它让块
+  // 单独成行，比如 `-\n  ---`）。此后任何内容都是第二个块，不能再按紧凑
+  // 首段裸写：ProseMirror 的 listItem 要求以段落开头，否则会把块级内容
+  // （图片、表格、分隔线）从 `<li>` 里挪出去。
+  const emptyFirstParagraph = tight && isBlank(lines[0]);
 
   const flush = () => {
     const text = buffer.join('\n').trim();
     buffer = [];
     if (!text) return;
     const inner = inlineToHTML(text);
-    html.push(tight && !html.length ? inner : `<p>${inner}</p>`);
+    if (tight && !html.length) {
+      if (emptyFirstParagraph) html.push('<p></p>');
+      html.push(emptyFirstParagraph ? `<p>${inner}</p>` : inner);
+      return;
+    }
+    html.push(`<p>${inner}</p>`);
+  };
+
+  // 列表项内容表达式是 `paragraph block*`：块不能打头，所以紧凑项里的第一个
+  // 块前面要补一个空段落，否则它会被解析到 `<li>` 外面。
+  const pushBlock = (element: string) => {
+    if (tight && !html.length) html.push('<p></p>');
+    html.push(element);
   };
 
   while (index < lines.length) {
@@ -498,7 +518,7 @@ function blocksToHTML(lines: string[], tight = false): string {
       index += 1; // the closing fence, or one past the end for an unterminated block
       const info = fence[2].split(/\s+/)[0];
       const language = info ? ` class="language-${escapeHTML(info)}"` : '';
-      html.push(`<pre><code${language}>${escapeHTML(body.join('\n'))}</code></pre>`);
+      pushBlock(`<pre><code${language}>${escapeHTML(body.join('\n'))}</code></pre>`);
       continue;
     }
 
@@ -510,14 +530,14 @@ function blocksToHTML(lines: string[], tight = false): string {
       // 井号属于标题本身。整行只有井号则是空标题（`# #`）。
       const raw = heading[2];
       const text = /^#+[ \t]*$/.test(raw) ? '' : raw.replace(/[ \t]+#+[ \t]*$/, '').trimEnd();
-      html.push(`<h${level}>${inlineToHTML(text)}</h${level}>`);
+      pushBlock(`<h${level}>${inlineToHTML(text)}</h${level}>`);
       index += 1;
       continue;
     }
 
     if (HR.test(line)) {
       flush();
-      html.push('<hr>');
+      pushBlock('<hr>');
       index += 1;
       continue;
     }
@@ -538,7 +558,7 @@ function blocksToHTML(lines: string[], tight = false): string {
         body.push(lines[index]);
         index += 1;
       }
-      html.push(`<blockquote>${blocksToHTML(body)}</blockquote>`);
+      pushBlock(`<blockquote>${blocksToHTML(body)}</blockquote>`);
       continue;
     }
 
@@ -560,7 +580,7 @@ function blocksToHTML(lines: string[], tight = false): string {
           return `<tr>${filled.map((value) => cell('td', value)).join('')}</tr>`;
         })
         .join('');
-      html.push(`<table><tbody>${head}${body}</tbody></table>`);
+      pushBlock(`<table><tbody>${head}${body}</tbody></table>`);
       continue;
     }
 

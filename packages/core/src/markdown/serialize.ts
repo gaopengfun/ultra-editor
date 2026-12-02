@@ -226,15 +226,27 @@ function serializeTable(node: ProseMirrorNode): string {
  */
 function serializeListItem(item: ProseMirrorNode, depth: number): string {
   let out = '';
+  // 空首段不能直接丢掉：它本该占住标记那一行，丢掉后紧随的块会顶到标记后面，
+  // 写成 `- ---`——这本身就是一条分隔线的合法写法，再读时整个列表连同这个
+  // 空项一起消失。先记下来，等第一个真正有内容的块出现时补一个换行占位。
+  let emptyFirstPending = false;
   item.forEach((child) => {
     const block = serializeBlock(child, depth);
-    if (block === null) return;
+    if (block === null) {
+      if (!out) emptyFirstPending = true;
+      return;
+    }
     const nested = child.type.name === 'bulletList' || child.type.name === 'orderedList';
     // 嵌套列表直接接在父项后面（空行会让该项变成松散项）。例外是以非 1 开头
     // 的有序列表：没有空行时，解析器会把标记当成段落正文，因为非 1 的项
     // 无法打断段落。
     const startsMidway = child.type.name === 'orderedList' && (child.attrs.start as number) !== 1;
-    out = out ? `${out}${nested && !startsMidway ? '\n' : '\n\n'}${block}` : block;
+    if (!out) {
+      // 首段为空时这个换行让 `prefixLines` 把空行写成只有标记的一行。
+      out = emptyFirstPending ? `\n${block}` : block;
+    } else {
+      out = `${out}${nested && !startsMidway ? '\n' : '\n\n'}${block}`;
+    }
   });
   return out;
 }
