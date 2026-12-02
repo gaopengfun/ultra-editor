@@ -393,6 +393,15 @@ const editor = useEditor({
 // follow a locale change like every other component's do.
 const ai = useAi(editor, provider, t, toRef(props, 'locale'), () => props.editable);
 
+// 锁期间 `flushEmit` 只暂缓不丢值，解锁时必须把那次待发的 emit 补上，否则
+// 宿主 v-model 会永久停在生成前的状态。
+watch(
+  () => ai.locked.value,
+  (locked) => {
+    if (!locked) flushEmit();
+  }
+);
+
 // chrome 的每个写入口都会把文档（含未决的生成文本）推给宿主，所以 insert
 // 生成期间整体收起，而不是留着按钮等人点了才发现写不进去。
 const chromeInteractive = computed(() => props.editable && !ai.locked.value);
@@ -414,6 +423,9 @@ let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 let pending = false;
 
 function flushEmit() {
+  // insert 生成期间文档里是未决的模型输出，此刻 emit 等于把它当成正文交给宿主；
+  // 但锁前排队的仍是用户真实输入，所以只暂缓、不清 pending —— 解锁后补发一次。
+  if (ai.locked.value) return;
   if (!pending) return;
   const instance = editor.value;
   /* v8 ignore next -- this hook is registered before useEditor tears the instance down */

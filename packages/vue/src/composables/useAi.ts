@@ -86,7 +86,8 @@ export interface AIController {
   submit: () => void;
   stop: () => void;
   retry: () => void;
-  accept: (placement?: 'replace' | 'below') => void;
+  /** 返回是否真的落笔；宿主只读时拒绝接受，返回 `false`。 */
+  accept: (placement?: 'replace' | 'below') => boolean;
   discard: () => void;
 }
 
@@ -402,9 +403,12 @@ export function useAi(
     state.instruction = '';
   }
 
-  function accept(placement: 'replace' | 'below' = 'replace') {
+  function accept(placement: 'replace' | 'below' = 'replace'): boolean {
+    // 宿主的可编辑意图，而不是 `editor.isEditable`：insert 生成期间编辑器被内部
+    // 锁成只读，但那正是接受要处理的合法状态，不能据此拒绝。
+    if (!isEditable()) return false;
     const instance = editor.value;
-    if (!instance) return;
+    if (!instance) return false;
 
     if (state.mode === 'insert') {
       flushPendingRender(generation);
@@ -413,19 +417,19 @@ export function useAi(
       lockEditor(false);
       instance.commands.aiStreamAccept();
       cleanup();
-      return;
+      return true;
     }
 
     const text = state.text.trim();
     if (!text || !target) {
       cleanup();
-      return;
+      return true;
     }
     if (!target.valid) {
       watchEdits(false);
       state.phase = 'error';
       state.error = t.value('ai.selectionChanged');
-      return;
+      return false;
     }
 
     // `target` has been ridden through every edit since capture, so these are the
@@ -441,6 +445,7 @@ export function useAi(
       instance.chain().focus().insertContentAt(blockAfter, blockContent(text)).run();
     }
     cleanup();
+    return true;
   }
 
   function discard() {

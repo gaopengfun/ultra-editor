@@ -290,6 +290,24 @@ describe('useAi — writing into the document', () => {
     expect(ai.locked.value).toBe(false);
   });
 
+  it('refuses to accept into a document the host has made read-only', async () => {
+    const step = stepProvider();
+    const { ai, editor, editable, html } = harness('<p>正文</p>', step.provider);
+
+    ai.start('continue');
+    await step.emit('生成的内容');
+    await step.end();
+
+    // 宿主在生成期间把编辑器切成只读：接受不能再往文档里落笔。
+    editable.value = false;
+    editor.value?.setEditable(false);
+    const before = html();
+
+    expect(ai.accept()).toBe(false);
+    expect(html()).toBe(before);
+    expect(editor.value?.isEditable).toBe(false);
+  });
+
   it('unlocks to what the host wants now, not to what was true when it locked', async () => {
     const step = stepProvider();
     const { ai, editor, editable } = harness('<p>正文</p>', step.provider);

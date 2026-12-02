@@ -2137,6 +2137,30 @@ describe('AI', () => {
     expect(wrapper.emitted('update:modelValue')).toBeUndefined();
   });
 
+  it('holds a debounced emit queued before the generation starts until the lock lifts', async () => {
+    await mountEditor({
+      modelValue: '<p>正文</p>',
+      debounce: 60,
+      ai: { provider: provider(['AI']) }
+    });
+
+    // 锁前用户自己的输入已经排进 debounce。加锁之后这次 flush 不能把文档里
+    // 未决的生成文本一并交给宿主，但也不能直接丢掉这次输入。
+    editor.commands.insertContent('x');
+    await nextTick();
+    api().runAI('continue');
+    await vi.waitFor(() => expect(panelButton('丢弃')).toBeDefined());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined();
+
+    // 丢弃让文档回到生成前，锁前那次输入必须补发一次，v-model 才不会永久滞留。
+    panelButton('丢弃')?.click();
+    await flush();
+
+    expect(wrapper.emitted('update:modelValue')).toEqual([['<p>x正文</p>']]);
+  });
+
   it('collapses an accepted generation into a single undo step', async () => {
     await mountEditor({
       modelValue: '<p>正文</p>',
