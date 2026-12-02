@@ -400,41 +400,29 @@ function ownerOf(items: ListItem[], line: string): ListItem {
   return items[items.length - 1];
 }
 
-/** 同层最近一项（可能还不存在），以及这一层所属的父项。 */
-interface PriorRun {
-  /** 最近同层项；这一层此前还没有项时为 undefined。 */
-  sibling: ListItem | undefined;
-  owner: ListItem;
+/** 某一层当前的最近一项，以及它所在 run 的父项（顶层 run 没有父项）。 */
+interface LevelState {
+  item: ListItem;
+  owner: ListItem | undefined;
 }
 
 /**
- * 回溯同层最近的一项及其父项。
+ * 当前层 run 的父项。
  *
- * 新项要挂回父项块序列有两种情形：同层换了标记类型（父项下的另一个子列表），
- * 或这一层此前还没有同层项（父项下的第一个子列表）。后者也必须挂——否则
- * 后续的 list 块会从上一个子列表末尾直接跳到更后面的 run，跳过这一层最早的
- * 那些项，它们整项消失。
+ * 同一层已经有 run 时，新 run 与它同属一个父项，直接取那一层的 owner；这一层
+ * 还没有项时（跳级缩进后第一次落到这一层），最近一个更浅层的项就是父项。
  *
- * 最近同层项与新项同类型时，新项只是延续同一个 run，渲染时自然覆盖，不需要
- * owner，立即返回 null。这一步同时是性能关键：不能在找到 sibling 后继续一路
- * 扫到顶层，否则「每项都带更深子列表」的长列表会对每个 dedent 做 O(n) 回溯。
- *
- * 回溯要越过更深的嵌套项以找到 owner。文档直接从缩进列表开始（这一层没有
- * 更浅的项）时没有 owner，返回 null，交给顶层 drain 按并列列表渲染。
+ * 只看层级栈、不反向扫 `items`：同层类型交替的长列表如果每次换类型都重扫整段，
+ * 会退化成平方级；这里每项最多只看当前嵌套深度。没有更浅的项（文档直接以
+ * 缩进列表开头）时返回 undefined，交给顶层 drain 按并列列表渲染。
  */
-function priorRun(items: ListItem[], level: number, ordered: boolean): PriorRun | null {
-  let sibling: ListItem | undefined;
-  for (let index = items.length - 1; index >= 0; index--) {
-    const candidate = items[index];
-    if (candidate.level === level) {
-      // 反向扫描遇到的第一个同层项才是最近一项；更早的同层项属于前一个 run。
-      sibling ??= candidate;
-      if (sibling.ordered === ordered) return null;
-      continue;
-    }
-    if (candidate.level < level) return { sibling, owner: candidate };
+function ownerAt(state: Array<LevelState | undefined>, level: number): ListItem | undefined {
+  for (let depth = level; depth >= 0; depth--) {
+    const entry = state[depth];
+    if (!entry) continue;
+    return depth === level ? entry.owner : entry.item;
   }
-  return null;
+  return undefined;
 }
 
 /** Render one run of same-level items, recursing into anything indented deeper. */
@@ -582,6 +570,10 @@ function blocksToHTML(lines: string[], tight = false): string {
     ) {
       flush();
       const items: ListItem[] = [];
+      // 每层当前的最近项及其 run 的父项。建项时同步维护：同层类型切换时能
+      // O(1) 取到父项，不必反向扫描 items。创建更浅的项会截断更深的层——
+      // 那些子树已经结束，之后重新缩进时要按新父项重新计算。
+      const levelStack: Array<LevelState | undefined> = [];
       // 正在写入的续行目标。空行后的缩进段落可能回到外层项，此时它不等于最后
       // 一项（非空行惰性续行才无条件归最后一项）。
       let activeIndent = 0;
@@ -619,23 +611,25 @@ function blocksToHTML(lines: string[], tight = false): string {
             // 同层换标记类型或这一层首次出现：新 run 必须作为父项的一块挂回去，
             // 否则 drain 只看到类型变化就会把它当作顶层列表吐出去，`<li>` 里
             // 就只剩第一种列表；而跳过首个 run 则会让后面的块跨过它，整项丢失。
-            // 判定要在入栈前做——入栈后自己就会成为同层最近的一项。只有顶层
-            // （level 0）换类型才真的结束列表。
-            // 上一项同层且同类型是最常见的同级项，直接跳过回溯——否则长列表里
-            // 每一个项都要把前面的项重扫一遍。
-            const continuesRun = previous?.level === level && previous.ordered === item.ordered;
-            const run =
-              !opensNested && level > 0 && !continuesRun
-                ? priorRun(items, level, item.ordered)
-                : null;
+            // 只有顶层（level 0）换类型才真的结束列表。
+            // 父项与“是否延续上一个 run”都从层级栈里取，同层类型交替时是 O(1)。
+            const owner = opensNested
+              ? previous
+              : level > 0
+                ? ownerAt(levelStack, level)
+                : undefined;
+            const continuesRun = levelStack[level]?.item.ordered === item.ordered;
+            const from = items.length;
             items.push(item);
             if (previous && opensNested) {
               // 嵌套列表作为父项块序列中的一块，渲染时落在它前面的内容之后。
-              previous.blocks.push({ kind: 'list', from: items.length - 1 });
-            } else if (run) {
+              previous.blocks.push({ kind: 'list', from });
+            } else if (level > 0 && owner && !continuesRun) {
               // 同一父项下的下一个子列表，按源码顺序排在前一个子列表之后。
-              run.owner.blocks.push({ kind: 'list', from: items.length - 1 });
+              owner.blocks.push({ kind: 'list', from });
             }
+            levelStack.length = level + 1;
+            levelStack[level] = { item, owner };
             activeIndent = indent;
             activeLines = contentLines;
             activeItem = item;

@@ -4,6 +4,17 @@ import { inlineToHTML, markdownToHTML } from './parse';
 /** The parser's private-use sentinel for parked HTML, spelled out. */
 const MARK = '\uE000';
 
+/** \u540C\u4E00\u4EFD\u8F93\u5165 best-of-3 \u7684\u89E3\u6790\u8017\u65F6\uFF1B\u6027\u80FD\u6D4B\u8BD5\u7528\u589E\u957F\u6BD4\uFF0C\u907F\u514D\u7EDD\u5BF9\u8017\u65F6\u53D7\u673A\u5668\u5F71\u54CD\u3002 */
+const fastestParse = (input: string) => {
+  let best = Infinity;
+  for (let run = 0; run < 3; run += 1) {
+    const started = performance.now();
+    markdownToHTML(input);
+    best = Math.min(best, performance.now() - started);
+  }
+  return best;
+};
+
 describe('inline markdown', () => {
   it('marks up emphasis, strong and strikethrough', () => {
     expect(inlineToHTML('*a* **b** ~~c~~')).toBe('<em>a</em> <strong>b</strong> <s>c</s>');
@@ -350,9 +361,10 @@ describe('block markdown', () => {
     );
   });
 
-  it('项数守恒：随机混合嵌套列表不丢项', () => {
-    // 挂回锚点一旦错位，renderList 会跨过一段项不渲染。用确定性伪随机生成
-    // 大量混合嵌套输入，断言每个源标记都对应一个 <li>。
+  it('随机混合嵌套列表：每个源 token 恰好出现一次且顺序不变', () => {
+    // 挂回锚点一旦错位，renderList 会跨过一段项不渲染或重复渲染。用确定性
+    // 伪随机生成大量混合嵌套输入，断言源 token 在 HTML 中恰好各出现一次，
+    // 且顺序与源码一致。
     let seed = 0x2f6e2b1;
     const random = () => {
       seed = (seed * 1664525 + 1013904223) >>> 0;
@@ -368,7 +380,10 @@ describe('block markdown', () => {
         lines.push(`${indent}${random() < 0.5 ? '-' : '1.'} x${index}`);
       }
       const html = markdownToHTML(lines.join('\n'));
-      expect(html.match(/<li>/g) ?? []).toHaveLength(count);
+      // 每个源 token 恰好出现一次且顺序不变：只数 <li> 会让「丢一项 + 重复
+      // 一项」互相抵消，查不出锚点错位。
+      const tokens = Array.from(html.matchAll(/x(\d+)/g), (match) => Number(match[1]));
+      expect(tokens).toEqual(Array.from({ length: count }, (_unused, index) => index));
     }
   });
 
@@ -472,8 +487,8 @@ describe('block markdown', () => {
   });
 
   it('scans a long nested list in linear time', () => {
-    // 每项都带一个更深的子项：全量回溯会在每个 dedent 上扫回顶层，平方增长。
-    // 用 16 倍输入的增长比而不是绝对耗时，避免不同机器 / 覆盖率插桩下的波动。
+    // 每项都带一个更深的子项。用 16 倍输入的增长比而不是绝对耗时，避免不同
+    // 机器 / 覆盖率插桩带来的波动；线性实现约 16 倍，平方级会远高于此。
     const sample = (items: number) =>
       '- root\n' +
       Array.from(
@@ -481,24 +496,45 @@ describe('block markdown', () => {
         (_unused, index) => `  - item ${index}\n    - child ${index}`
       ).join('\n');
 
-    const measure = (items: number) => {
-      const input = sample(items);
-      let best = Infinity;
-      for (let run = 0; run < 3; run += 1) {
-        const started = performance.now();
-        markdownToHTML(input);
-        best = Math.min(best, performance.now() - started);
-      }
-      return best;
-    };
-
-    measure(500); // 预热，别让首次调用的解析开销压到小样本上
-    const small = measure(1000);
-    const large = measure(16000);
+    markdownToHTML(sample(300)); // 预热，别让首次调用的解析开销压到小样本上
+    const small = fastestParse(sample(1000));
+    const large = fastestParse(sample(16000));
 
     expect(large).toBeLessThan(3000);
-    // 线性实现约 16 倍；旧的逐项全量回溯是平方级，会远高于此。
     expect(large / small).toBeLessThanOrEqual(24);
+  });
+
+  it('scans alternating sibling list types in linear time', () => {
+    // 同层类型交替、每项再带更深子项：旧实现对每个换类型的项都要从最近同层
+    // 项一路扫回顶层找 owner，四倍输入约十六倍耗时。
+    const sample = (items: number) =>
+      '- root\n' +
+      Array.from(
+        { length: items },
+        (_unused, index) => `  ${index % 2 === 0 ? '-' : '1.'} item ${index}\n    - child ${index}`
+      ).join('\n');
+
+    markdownToHTML(sample(300));
+    const small = fastestParse(sample(1000));
+    const large = fastestParse(sample(16000));
+
+    expect(large / small).toBeLessThanOrEqual(32);
+  });
+
+  it('scans a long alternating same-level list in linear time', () => {
+    // 纯同层类型交替（没有更深子项），同样不能退回按 run 长度回溯。
+    const sample = (items: number) =>
+      '- root\n' +
+      Array.from(
+        { length: items },
+        (_unused, index) => `  ${index % 2 === 0 ? '-' : '1.'} item ${index}`
+      ).join('\n');
+
+    markdownToHTML(sample(300));
+    const small = fastestParse(sample(1000));
+    const large = fastestParse(sample(16000));
+
+    expect(large / small).toBeLessThanOrEqual(32);
   });
 
   it('scans unmatched emphasis delimiters in linear time', () => {
