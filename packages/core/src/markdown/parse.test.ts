@@ -343,6 +343,14 @@ describe('block markdown', () => {
     expect(html).toContain('<pre><code class="language-py">def f():\n    return 1</code></pre>');
   });
 
+  it('列表项代码块中的两个空行不截断列表', () => {
+    // PEP8 顶层函数之间就是两个空行：它们属于代码块正文，不是列表的分隔。
+    const html = markdownToHTML('- 标题\n\n  ```py\n  a\n\n\n  b\n  ```\n');
+    expect(html).toContain('<ul><li>');
+    expect(html.match(/<pre>/g)).toHaveLength(1);
+    expect(html).toContain('a\n\n\nb');
+  });
+
   it('keeps every hard break in a list item', () => {
     expect(markdownToHTML('- a  \n  b  \n  c')).toBe('<ul><li>a<br>b<br>c</li></ul>');
   });

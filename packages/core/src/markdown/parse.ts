@@ -607,7 +607,13 @@ function blocksToHTML(lines: string[], tight = false): string {
         // end of the list. Breaking here is what let a second paragraph escape
         // its item and become a top-level block, splitting the list around it
         // and growing a blank line either side on the way back out.
-        const next = lines[index + 1] ?? '';
+        // 空行后面可能还跟着空行：代码块正文（PEP8 的顶层函数之间就是两个空行）
+        // 和松散列表都会这么写。只看紧邻一行会把整段误判成列表结束，所以跳过
+        // 连续空行，由第一个非空行的缩进决定它是否仍属于某项的内容。每次循环
+        // 仍只消费一个空行，块边界不会被一次吞掉。
+        let nextAt = index + 1;
+        while (nextAt < lines.length && isBlank(lines[nextAt])) nextAt += 1;
+        const next = lines[nextAt] ?? '';
         if (isBlank(lines[index]) && /^\s{2,}\S/.test(next)) {
           // 空行属于它后面那一行的所有者，而不是最后一个（可能更深的）项。
           const owner = ownerOf(items, next);
