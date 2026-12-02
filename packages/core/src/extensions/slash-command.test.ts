@@ -5,6 +5,7 @@ import { createUltraKit } from '../kit';
 import {
   DEFAULT_SLASH_ITEMS,
   SlashCommand,
+  type SlashCommandOptions,
   type SlashContext,
   type SlashItem
 } from './slash-command';
@@ -38,7 +39,14 @@ function pick(key: string, ai: SlashContext['ai'] = () => {}) {
  * Drives the real Suggestion plugin. The renderer is the only way into `items()`
  * and `command()` — core hands both to the adapter and never calls them itself.
  */
-function palette(config: { hasAI?: boolean; onAI?: SlashContext['ai'] } = {}, content = '<p></p>') {
+function palette(
+  config: {
+    hasAI?: boolean;
+    onAI?: SlashContext['ai'];
+    enabled?: SlashCommandOptions['enabled'];
+  } = {},
+  content = '<p></p>'
+) {
   let latest: SuggestionProps<SlashItem> | null = null;
   const capture = (props: SuggestionProps<SlashItem>) => {
     latest = props;
@@ -49,9 +57,10 @@ function palette(config: { hasAI?: boolean; onAI?: SlashContext['ai'] } = {}, co
     createUltraKit({
       ai: {
         slash: {
-          render: () => ({ onStart: capture, onUpdate: capture }),
+          render: () => ({ onStart: capture, onUpdate: capture, onExit: () => (latest = null) }),
           hasAI: () => config.hasAI ?? false,
-          onAI: config.onAI ?? (() => {})
+          onAI: config.onAI ?? (() => {}),
+          enabled: config.enabled
         }
       }
     })
@@ -197,6 +206,54 @@ describe('slash command dispatch', () => {
 
     expect(onAI).toHaveBeenCalledWith('continue');
     expect(ui.editor.getHTML()).toBe('<p></p>');
+  });
+});
+
+// 面板打开后宿主可能切只读、或让 `enabled` getter 变成 false——两者都不产生
+// 事务，Suggestion 的 `allow` 不会重算，`state.active` 与渲染层手里的 props 都
+// 停留在打开的那一刻。执行时必须自己复查。
+describe('slash command guards', () => {
+  it('只读后已打开的面板命令返回 false 且不改文档', async () => {
+    const ui = palette();
+    await ui.type('/h1');
+    const props = ui.props();
+
+    ui.editor.setEditable(false);
+
+    expect(props.command(props.items[0])).toBe(false);
+    expect(ui.editor.getHTML()).toBe('<p>/h1</p>');
+  });
+
+  it('enabled getter 变 false 后已打开的面板命令不再执行', async () => {
+    let enabled = true;
+    const ui = palette({ enabled: () => enabled });
+    await ui.type('/h1');
+    const props = ui.props();
+
+    enabled = false;
+
+    expect(props.command(props.items[0])).toBe(false);
+    expect(ui.editor.getHTML()).toBe('<p>/h1</p>');
+  });
+
+  it('行内 code mark 内不打开面板', async () => {
+    const ui = palette({}, '<p><code>/</code></p>');
+    // 光标落在 code mark 内、`/` 之后：行内代码里的斜杠同样是字面字符。
+    ui.editor.commands.setTextSelection(2);
+
+    expect(ui.opened()).toBe(false);
+  });
+
+  it('storedMarks 携带 code 时关闭已打开的面板', async () => {
+    const ui = palette();
+    await ui.type('/');
+    expect(ui.opened()).toBe(true);
+
+    // 空选区上打 code mark 只写 storedMarks，整个文档没有变化，但接下来输入
+    // 的字符会是代码。
+    ui.editor.commands.setMark('code');
+
+    expect(ui.opened()).toBe(false);
   });
 });
 
