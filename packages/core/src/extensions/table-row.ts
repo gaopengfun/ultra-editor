@@ -274,8 +274,10 @@ export const ResizableTableRow = TableRow.extend({
       height: {
         default: null as number | null,
         parseHTML: (el: HTMLElement) => {
-          const height = parseInt(el.style.height || '', 10);
-          return Number.isFinite(height) ? height : null;
+          // 只认像素。parseInt('2em') 是 2，会把 2em / 50% / 1.5rem 静默当成
+          // 2px / 50px / 1px 写回文档，行高被无声改写；其它单位一律不写 height。
+          const match = /^\d+(\.\d+)?px$/.exec(el.style.height.trim());
+          return match ? parseFloat(match[0]) : null;
         },
         renderHTML: (attributes: Record<string, unknown>) => {
           const height = attributes.height as number | null;

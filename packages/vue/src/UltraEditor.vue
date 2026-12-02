@@ -323,7 +323,15 @@ onBeforeUnmount(() => {
 
 const editor = useEditor({
   content: props.modelValue,
-  editable: props.editable,
+  // 上游 Table 扩展在构造期用 `editor.isEditable` 决定是否注册 columnResizing
+  // 插件。只读构造会让列宽拖拽永久失效（之后再切可编辑也补不回来），所以一律
+  // 以可编辑构造，再在视图创建后同步回宿主的真实状态。
+  //
+  // 用 `onMount` 而不是 `onCreate`：mount 事件在 createView 之后同步触发，只读
+  // 编辑器不会留下一个可编辑的首帧；`onCreate` 走的是 setTimeout，宿主会先看到
+  // 一个能编辑的 DOM。
+  editable: true,
+  onMount: ({ editor: instance }) => instance.setEditable(props.editable),
   autofocus: props.autofocus,
   extensions: createLeanUltraKit({
     placeholder: () => props.placeholder ?? t.value('editor.placeholder'),

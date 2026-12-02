@@ -85,6 +85,15 @@ describe('ResizableTableRow height attribute', () => {
     );
     expect(editor.getHTML()).not.toContain('height');
   });
+
+  // parseInt('2em') 是 2：非 px 单位会被当成像素写回文档，行高从 2em 变成 2px。
+  it.each(['2em', '50%', '1.5rem'])('非 px 行高（%s）不被按 px 解析', (height) => {
+    editor.commands.setContent(
+      `<table><tbody><tr style="height: ${height}"><td><p>甲</p></td></tr></tbody></table>`
+    );
+
+    expect(editor.getHTML()).not.toContain('height');
+  });
 });
 
 describe('ResizableTableRow drag', () => {

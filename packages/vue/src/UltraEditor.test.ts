@@ -275,6 +275,21 @@ describe('chrome', () => {
     expect(wrapper.find('.ue-toolbar').exists()).toBe(false);
   });
 
+  it('只读挂载后切可编辑，列宽拖拽插件存在', async () => {
+    await mountEditor({ editable: false, modelValue: TABLE });
+
+    await wrapper.setProps({ editable: true });
+
+    // 上游 Table 扩展只在构造期读 `editor.isEditable` 决定是否注册列宽插件；
+    // 以只读构造的编辑器切回可编辑后，插件必须仍然在。prosemirror-tables 的
+    // key 是 `tableColumnResizing$`，大小写与插件名并不完全一致。`key` 是
+    // Plugin 的运行时字段，类型声明里没有，只能从这里读。
+    const names = editor.state.plugins.map((plugin) =>
+      String((plugin as unknown as { key: string }).key).toLowerCase()
+    );
+    expect(names.some((name) => name.includes('columnresizing'))).toBe(true);
+  });
+
   it('hands the height bounds to the stylesheet as custom properties', async () => {
     await mountEditor({ minHeight: '360px', maxHeight: '720px' });
 

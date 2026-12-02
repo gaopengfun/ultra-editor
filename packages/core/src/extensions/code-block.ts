@@ -454,10 +454,6 @@ export const UltraCodeBlock = CodeBlockLowlight.extend<UltraCodeBlockOptions>({
       };
       renderCopy(false);
 
-      // No clipboard means no button. A copy control that silently does nothing
-      // on an insecure origin is worse than one that was never offered.
-      if (!navigator.clipboard) copy.hidden = true;
-
       let copiedTimer: ReturnType<typeof setTimeout> | undefined;
       copy.addEventListener('mousedown', (event) => event.preventDefault());
       copy.addEventListener('click', async () => {
@@ -475,7 +471,11 @@ export const UltraCodeBlock = CodeBlockLowlight.extend<UltraCodeBlockOptions>({
 
       /* Assembly ----------------------------------------------------------- */
 
-      bar.append(trigger, copy);
+      bar.append(trigger);
+      // No clipboard means no button at all. A copy control that silently does
+      // nothing on an insecure origin is worse than one that was never offered —
+      // and `hidden` is not enough, author CSS can restyle it back into view.
+      if (navigator.clipboard) bar.append(copy);
       dom.append(bar, pre);
 
       // `setEditable` emits an update, which is how the picker learns it should

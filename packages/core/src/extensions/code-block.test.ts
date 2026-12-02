@@ -576,8 +576,9 @@ describe('code block copy button', () => {
     Reflect.deleteProperty(navigator, 'clipboard');
     editor = makeEditor('<pre><code>a{}</code></pre>');
 
-    // A button that silently does nothing on an insecure origin is worse than none.
-    expect(copy().hidden).toBe(true);
+    // A button that silently does nothing on an insecure origin is worse than
+    // none — and `hidden` is not enough: author CSS can restyle it back into view.
+    expect(editor.view.dom.querySelector('.ue-codeblock__copy')).toBeNull();
   });
 
   it('keeps the cursor in the block when the button is pressed', () => {
