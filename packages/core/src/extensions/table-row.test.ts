@@ -140,8 +140,21 @@ describe('ResizableTableRow drag', () => {
     mouse(document, 'mousemove', 90);
     editor.setEditable(false);
 
-    // The preview is a decoration, so cancelling it never touches the document.
+    // 预览是 decoration，取消它不会碰到文档。
     expect(editor.getHTML()).not.toContain('height');
+  });
+
+  it('clears the hover indicator when the editor becomes read-only without a drag', () => {
+    const [first] = rows();
+    layout(first, 0, 40);
+
+    // 只悬停在行底边：activeRow 已置位，但从未按下鼠标（endDrag 为 null）。
+    mouse(first.querySelector('td')!, 'mousemove', 40);
+    expect(marked().length).toBeGreaterThan(0);
+
+    editor.setEditable(false);
+
+    expect(marked()).toHaveLength(0);
   });
 
   it('leaves no document listeners behind once the pointer comes up', () => {

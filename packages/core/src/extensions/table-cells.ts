@@ -6,7 +6,7 @@ import { readableInk } from '../utils/color';
  * plain HTML. The text colour is derived, not stored — a user who picks a dark
  * fill should not also have to pick white text.
  */
-function backgroundAttribute() {
+function backgroundAttribute(fallbackInk?: string) {
   return {
     backgroundColor: {
       default: null as string | null,
@@ -15,10 +15,13 @@ function backgroundAttribute() {
         const background = attributes.backgroundColor as string | null;
         if (!background) return {};
         const ink = readableInk(background);
-        // An unmeasurable fill (transparent, a named colour, a CSS variable) gets
-        // no derived colour: guessing white is what made imported cells vanish.
-        return ink
-          ? { style: `background-color: ${background}; color: ${ink}` }
+        // 不可测填充（transparent、命名色、CSS 变量）不派生颜色——猜白色正是
+        // 导入单元格变透明的原因。但表头默认就是白字，没有兜底就会白底白字，
+        // 所以表头额外给一个主题文字色；它会在后端被 sanitizer 丢弃，阅读页
+        // 回退到默认表头样式，仍然可读。
+        const color = ink ?? fallbackInk;
+        return color
+          ? { style: `background-color: ${background}; color: ${color}` }
           : { style: `background-color: ${background}` };
       }
     }
@@ -27,7 +30,7 @@ function backgroundAttribute() {
 
 export const ColorTableHeader = TableHeader.extend({
   addAttributes() {
-    return { ...this.parent?.(), ...backgroundAttribute() };
+    return { ...this.parent?.(), ...backgroundAttribute('var(--ue-text)') };
   }
 });
 

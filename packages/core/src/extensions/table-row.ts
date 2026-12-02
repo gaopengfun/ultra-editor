@@ -9,7 +9,7 @@ const GRAB_ZONE = 5;
 
 interface RowResizeState {
   activeRow: number | null;
-  /** Height previewed during a drag. Never written to the document until drop. */
+  /** 拖拽期间预览的行高。落下之前绝不写入文档。 */
   previewHeight: number | null;
 }
 
@@ -68,10 +68,9 @@ function rowDecorations(doc: ProseMirrorNode, state: RowResizeState): Decoration
   if (!rowNode || rowNode.type.name !== 'tableRow') return DecorationSet.empty;
 
   const decorations: Decoration[] = [];
-  // Styling the row through a decoration, rather than writing to its DOM node
-  // directly, keeps ProseMirror's MutationObserver from treating every drag
-  // frame as an out-of-band edit and rebuilding the row (which used to detach
-  // `drag.row` after the first mousemove).
+  // 通过 decoration 给行加样式，而不是直接写它的 DOM 节点，ProseMirror 的
+  // MutationObserver 就不会把每个拖拽帧当成带外编辑并重建该行（此前这会让
+  // `drag.row` 在第一次 mousemove 之后就脱离文档）。
   if (previewHeight != null) {
     decorations.push(
       Decoration.node(activeRow, activeRow + rowNode.nodeSize, {
@@ -89,7 +88,7 @@ function rowDecorations(doc: ProseMirrorNode, state: RowResizeState): Decoration
   return DecorationSet.create(doc, decorations);
 }
 
-/** `getState` is typed as possibly absent; this plugin's `init()` always supplies it. */
+/** `getState` 的类型允许返回空；本插件的 `init()` 总会提供状态。 */
 const rowState = (state: EditorState): RowResizeState =>
   rowResizeKey.getState(state) as RowResizeState;
 
@@ -107,11 +106,16 @@ function rowResizingPlugin() {
         update(view) {
           if (view.editable) return;
           endDrag?.();
+          // 只悬停、未拖拽时 activeRow 也会置位；只读后必须清掉，
+          // 否则指示条会一直留在只读编辑器上。
+          if (rowState(view.state).activeRow != null) {
+            view.dispatch(view.state.tr.setMeta(rowResizeKey, null));
+          }
           view.dom.style.cursor = '';
           view.dom.classList.remove('ue-row-resizing');
         },
         destroy() {
-          // The view is going away, so there is nothing left to dispatch into.
+          // 视图正在销毁，已经没有可以 dispatch 的目标了。
           endDrag?.(false);
           editorView.dom.style.cursor = '';
           editorView.dom.classList.remove('ue-row-resizing');
@@ -124,7 +128,7 @@ function rowResizingPlugin() {
         const meta = tr.getMeta(rowResizeKey) as RowResizeMeta | null | undefined;
         if (meta === null) return { activeRow: null, previewHeight: null };
         if (meta !== undefined) {
-          // A hover update carries no height; it must not leave a stale preview.
+          // 悬停更新不携带高度；它不能留下上一次的预览。
           return { activeRow: meta.activeRow, previewHeight: meta.previewHeight ?? null };
         }
         if (current.activeRow != null && tr.docChanged) {
@@ -184,11 +188,11 @@ function rowResizingPlugin() {
           const heightAt = (e: MouseEvent) =>
             Math.max(MIN_ROW_HEIGHT, Math.round(drag.startHeight + (e.clientY - drag.startY)));
 
-          // Preview through plugin state + a node decoration. Writing the `<tr>`
-          // style directly is undone by ProseMirror's own MutationObserver before
-          // the frame paints, which left the whole drag without any feedback.
+          // 通过插件状态 + node decoration 做预览。直接写 `<tr>` 的样式会被
+          // ProseMirror 自己的 MutationObserver 在帧绘制前撤销，整个拖拽因此
+          // 没有任何反馈。
           const onMove = (e: MouseEvent) => {
-            /* v8 ignore next -- mousedown sets activeRow before a move can arrive */
+            /* v8 ignore next -- mousedown 会先于任何 move 事件设置 activeRow */
             const rowPos = rowState(view.state).activeRow ?? drag.rowPos;
             view.dispatch(
               view.state.tr.setMeta(rowResizeKey, {

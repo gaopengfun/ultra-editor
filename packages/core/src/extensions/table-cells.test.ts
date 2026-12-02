@@ -96,6 +96,16 @@ describe('table cell background', () => {
     expect(html).not.toContain('; color:');
   });
 
+  it('gives an unmeasurable header fill the theme text colour', () => {
+    editor.commands.setContent(
+      '<table><tbody><tr><th style="background-color: transparent"><p>头</p></th></tr></tbody></table>'
+    );
+
+    // 表头默认是白字：透明/命名色这类填充无法派生颜色，必须显式回退到
+    // 主题文字色，否则编辑器里就是白底白字。
+    expect(editor.getHTML()).toContain('background-color: transparent; color: var(--ue-text)');
+  });
+
   it('leaves an unstyled pasted cell uncoloured', () => {
     editor.commands.setContent('<table><tbody><tr><td><p>身</p></td></tr></tbody></table>');
 
