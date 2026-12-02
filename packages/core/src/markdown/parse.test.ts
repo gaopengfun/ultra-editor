@@ -317,14 +317,59 @@ describe('block markdown', () => {
     );
   });
 
-  it('没有同层前项或父项时保持顶层列表', () => {
-    // 文档直接以缩进列表开头，第一层没有可挂靠的父项；换类型后仍是两个顶层列表。
+  it('没有父项时保持顶层列表', () => {
+    // 文档直接以缩进列表开头，这一层没有更浅的项可挂靠；换类型后仍是两个顶层列表。
     expect(markdownToHTML('  - deep\n  1. c')).toBe('<ul><li>deep</li></ul><ol><li>c</li></ol>');
-    // 跳级缩进后回到 2 格：这一层此前没有同层项，不是同层换类型的延续，
-    // 当前仍按顶层列表渲染（跨层交错的残余，本任务不处理）。
+  });
+
+  it('这一层的第一个 run 也要挂回父项，否则会在块间被跳过', () => {
+    // `c` 是 level 1 的首个项（没有同层前项）；若只挂回换类型的 run，后面的
+    // `d` 会从 `b` 的末尾直接跳到自己的位置，把 `c` 整项跳过。
     expect(markdownToHTML('- a\n    1. b\n  - c')).toBe(
-      '<ul><li>a<ol><li>b</li></ol></li></ul><ul><li>c</li></ul>'
+      '<ul><li>a<ol><li>b</li></ol><ul><li>c</li></ul></li></ul>'
     );
+  });
+
+  it('同层首个 run 与后续 run 都不丢项', () => {
+    expect(markdownToHTML('- a\n    1. b\n  1. c\n  - d')).toBe(
+      '<ul><li>a<ol><li>b</li></ol><ol><li>c</li></ol><ul><li>d</li></ul></li></ul>'
+    );
+    expect(markdownToHTML('- a\n  - b\n      1. y\n    2. z\n  1. n')).toBe(
+      '<ul><li>a<ul><li>b<ol><li>y</li></ol><ol start="2"><li>z</li></ol></li></ul>' +
+        '<ol><li>n</li></ol></li></ul>'
+    );
+    expect(markdownToHTML('  - x0\n      - x1\n    1. x2\n    - x3')).toBe(
+      '<ul><li>x0<ul><li>x1</li></ul><ol><li>x2</li></ol><ul><li>x3</li></ul></li></ul>'
+    );
+  });
+
+  it('空行后的同层换类型仍挂在父项下', () => {
+    // 空行让列表变松散，但 `1. c` 与 `- b` 同层、同属 a；空行不结束父项。
+    expect(markdownToHTML('- a\n  - b\n\n  1. c')).toBe(
+      '<ul><li>a<ul><li>b</li></ul><ol><li>c</li></ol></li></ul>'
+    );
+  });
+
+  it('项数守恒：随机混合嵌套列表不丢项', () => {
+    // 挂回锚点一旦错位，renderList 会跨过一段项不渲染。用确定性伪随机生成
+    // 大量混合嵌套输入，断言每个源标记都对应一个 <li>。
+    let seed = 0x2f6e2b1;
+    const random = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+
+    for (let round = 0; round < 200; round += 1) {
+      const count = 1 + Math.floor(random() * 24);
+      const lines: string[] = [];
+      for (let index = 0; index < count; index += 1) {
+        const indent = ' '.repeat(Math.floor(random() * 4) * 2);
+        // bullet 与从 1 开始的有序标记都能打断段落，因此每一行都必然是列表项。
+        lines.push(`${indent}${random() < 0.5 ? '-' : '1.'} x${index}`);
+      }
+      const html = markdownToHTML(lines.join('\n'));
+      expect(html.match(/<li>/g) ?? []).toHaveLength(count);
+    }
   });
 
   it('keeps an item that dedents below the level the run started at', () => {
@@ -424,6 +469,36 @@ describe('block markdown', () => {
     expect(markdownToHTML('- a\n  - b\n  hello')).toBe(
       '<ul><li>a<ul><li>b\nhello</li></ul></li></ul>'
     );
+  });
+
+  it('scans a long nested list in linear time', () => {
+    // 每项都带一个更深的子项：全量回溯会在每个 dedent 上扫回顶层，平方增长。
+    // 用 16 倍输入的增长比而不是绝对耗时，避免不同机器 / 覆盖率插桩下的波动。
+    const sample = (items: number) =>
+      '- root\n' +
+      Array.from(
+        { length: items },
+        (_unused, index) => `  - item ${index}\n    - child ${index}`
+      ).join('\n');
+
+    const measure = (items: number) => {
+      const input = sample(items);
+      let best = Infinity;
+      for (let run = 0; run < 3; run += 1) {
+        const started = performance.now();
+        markdownToHTML(input);
+        best = Math.min(best, performance.now() - started);
+      }
+      return best;
+    };
+
+    measure(500); // 预热，别让首次调用的解析开销压到小样本上
+    const small = measure(1000);
+    const large = measure(16000);
+
+    expect(large).toBeLessThan(3000);
+    // 线性实现约 16 倍；旧的逐项全量回溯是平方级，会远高于此。
+    expect(large / small).toBeLessThanOrEqual(24);
   });
 
   it('scans unmatched emphasis delimiters in linear time', () => {
