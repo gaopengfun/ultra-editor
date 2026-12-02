@@ -358,7 +358,9 @@ describe('asking for an instruction', () => {
     expect(document.activeElement).toBe(input());
   });
 
-  it('ignores an Escape raised elsewhere while the prompt owns the keyboard', async () => {
+  // prompt 阶段没有关闭按钮/底栏，空指令时「确定」还是禁用的；焦点哪怕已经
+  // 离开面板，Esc 也必须能把它关掉。
+  it('closes a prompt on an Escape raised on the window', async () => {
     setup({ provider: provider(['结果']) });
     controller.start('write');
     await nextTick();
@@ -366,7 +368,22 @@ describe('asking for an instruction', () => {
     escapeOn(window);
     await nextTick();
 
-    expect(panel()).not.toBeNull();
+    expect(panel()).toBeNull();
+  });
+
+  it('closes a prompt after focus has moved back to the document', async () => {
+    setup({ provider: provider(['结果']) });
+    controller.start('write');
+    await nextTick();
+
+    // 用户点了正文（或工具栏）：keydown 的 target 不再是面板，面板根节点收不到。
+    editor.view.dom.focus();
+    expect(document.activeElement).toBe(editor.view.dom);
+
+    escapeOn(editor.view.dom);
+    await nextTick();
+
+    expect(panel()).toBeNull();
   });
 });
 
@@ -619,7 +636,7 @@ describe('failing', () => {
 });
 
 describe('dismissing', () => {
-  it('discards on Escape from any phase but the prompt', async () => {
+  it('discards on Escape while generating', async () => {
     const stream = paced(['一段生成中的文字']);
     setup({ provider: stream.provider });
     const before = editor.getHTML();
@@ -629,25 +646,6 @@ describe('dismissing', () => {
     expect(editor.getText()).toContain('一段生成中的文字');
 
     escapeOn(window);
-    await nextTick();
-
-    expect(panel()).toBeNull();
-    expect(editor.getHTML()).toBe(before);
-  });
-
-  // non-prompt 阶段 window 上的处理器（捕获阶段）已经丢弃了面板；同一击继续
-  // 冒泡到面板根节点时，根节点不能再丢弃一次。
-  it('does not discard twice when Escape bubbles from a button in the panel', async () => {
-    const stream = paced(['一段生成中的文字', '还没写完的部分']);
-    setup({ provider: stream.provider });
-    const before = editor.getHTML();
-
-    controller.start('continue');
-    await stream.next();
-
-    const stop = button('停止')!;
-    stop.focus();
-    escapeOn(stop);
     await nextTick();
 
     expect(panel()).toBeNull();

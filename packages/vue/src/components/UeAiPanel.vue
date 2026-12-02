@@ -67,10 +67,10 @@ onBeforeUnmount(() => {
   observer = null;
 });
 
-// 非 prompt 阶段：输入框已经消失，焦点多半落回正文，面板根节点收不到按键，
-// 只能靠 window 上的处理器兜底。
+// Escape 关闭面板，不分阶段：prompt 阶段没有关闭按钮/底栏，空指令时「确定」
+// 还是禁用的，焦点一旦离开输入框就没有别的退路，所以统一挂在 window 捕获阶段。
 const onKey = (event: KeyboardEvent) => {
-  if (event.key !== 'Escape' || state.value.phase === 'prompt') return;
+  if (event.key !== 'Escape') return;
   // 组字中的 Escape 是取消候选词，不是要丢弃整次生成。
   if (isImeComposing(event)) return;
   // 上面还压着对话框时，这一击归对话框；否则一次按键会既关对话框又丢弃生成。
@@ -84,17 +84,6 @@ function onEnter(event: KeyboardEvent) {
   if (isImeComposing(event)) return;
   event.preventDefault();
   props.controller.submit();
-}
-
-// prompt 阶段的 Escape 由面板根节点接住：焦点在输入框、「确定」按钮还是面板
-// 本身，按键都会冒泡到这里。组字中的 Escape 是输入法取消候选；上面新压了
-// 对话框、焦点还没来得及被抢走时，这一击归对话框。
-function onEscape(event: KeyboardEvent) {
-  if (state.value.phase !== 'prompt') return;
-  if (isImeComposing(event)) return;
-  if (!isTop(OVERLAY_ID)) return;
-  event.preventDefault();
-  props.controller.discard();
 }
 
 watch(
@@ -172,7 +161,6 @@ watch(
       role="dialog"
       tabindex="-1"
       :aria-label="title"
-      @keydown.esc="onEscape"
     >
       <header class="ue-ai-panel__head">
         <span v-if="state.phase === 'running'" class="ue-ai-panel__spinner" />
