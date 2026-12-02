@@ -248,6 +248,37 @@ describe('block markdown', () => {
     expect(markdownToHTML('- a\n\n1. b')).toBe('<ul><li>a</li></ul><ol><li>b</li></ol>');
   });
 
+  it('空行分隔的同层列表仍是同一个松散列表', () => {
+    // 空行只让列表变松散，不该把它拆成两个列表：序列化器写出的松散列表正是
+    // 这个形状，拆开后再往返会变成两段独立的列表。
+    expect(markdownToHTML('- a\n\n- b')).toBe('<ul><li>a</li><li>b</li></ul>');
+    expect(markdownToHTML('1. a\n\n2. b')).toBe('<ol><li>a</li><li>b</li></ol>');
+    // 连续空行只算一次分隔，不会把后面的项挤出列表。
+    expect(markdownToHTML('- a\n\n\n- b')).toBe('<ul><li>a</li><li>b</li></ul>');
+  });
+
+  it('keeps an empty loose item without swallowing a thematic break', () => {
+    expect(markdownToHTML('-\n\n- b')).toBe('<ul><li></li><li>b</li></ul>');
+    expect(markdownToHTML('- a\n\n- - -')).toBe('<ul><li>a</li></ul><hr>');
+  });
+
+  it('starts a new list when a blank line returns to an outer level', () => {
+    expect(markdownToHTML('  - deep\n\n- shallow')).toBe(
+      '<ul><li>deep</li></ul><ul><li>shallow</li></ul>'
+    );
+  });
+
+  it('still ends a list at a block that follows without a blank line', () => {
+    expect(markdownToHTML('- a\n# H')).toBe('<ul><li>a</li></ul><h1>H</h1>');
+  });
+
+  it('keeps a loose ordered run after a marker switch', () => {
+    // 空行前的列表已经切换到有序，空行后的 `2.` 应接在同一份有序列表上。
+    expect(markdownToHTML('- a\n1. b\n\n2. c')).toBe(
+      '<ul><li>a</li></ul><ol><li>b</li><li>c</li></ol>'
+    );
+  });
+
   it('keeps every item when the marker changes with no blank line between', () => {
     // Hand-written and model-written Markdown runs the two lists together. Each
     // run is its own list, and none of them may go missing.

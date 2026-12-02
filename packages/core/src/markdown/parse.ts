@@ -549,6 +549,9 @@ function blocksToHTML(lines: string[], tight = false): string {
       // 一项（非空行惰性续行才无条件归最后一项）。
       let activeIndent = 0;
       let activeLines: string[] = [];
+      // 当前开放段落所属的项。空行后的缩进段落可能回到外层项，所以它不一定
+      // 是最后一项——判断“当前层”时要用它，而不是 `items` 的末尾。
+      let activeItem!: ListItem;
       // 上一项的段落是否已经结束（列表内部吞掉的空行，或空标记项）。段落结束
       // 后，不以 1 开头的有序标记才能开始一个嵌套列表。
       let trailingBlank = false;
@@ -569,19 +572,21 @@ function blocksToHTML(lines: string[], tight = false): string {
             const numberText = ordered?.[2] ?? '1';
             const indent = match[1].length + (ordered ? numberText.length + 2 : 2);
             const contentLines: string[] = [match[3] ?? ''];
-            items.push({
+            const item: ListItem = {
               level,
               ordered: !bullet,
               number: Number(numberText),
               indent,
               blocks: [{ kind: 'lines', lines: contentLines }]
-            });
+            };
+            items.push(item);
             if (previous && opensNested) {
               // 嵌套列表作为父项块序列中的一块，渲染时落在它前面的内容之后。
               previous.blocks.push({ kind: 'list', from: items.length - 1 });
             }
             activeIndent = indent;
             activeLines = contentLines;
+            activeItem = item;
             // 空标记项没有正在书写的段落：紧跟其后的缩进标记可以直接开始嵌套
             // 列表，哪怕它不是以 1 开头的有序标记。
             trailingBlank = contentLines[0] === '';
@@ -618,9 +623,34 @@ function blocksToHTML(lines: string[], tight = false): string {
           blockLines.push('');
           activeIndent = owner.indent;
           activeLines = blockLines;
+          activeItem = owner;
           trailingBlank = true;
           index += 1;
           continue;
+        }
+        // 空行不结束列表：它只让列表变松散（`- a\n\n- b`）。向前看第一个非空
+        // 行，只有它是与当前列表同层、同类型的标记时才继续；空行后的有序标记
+        // 或退回更外层仍是新列表。`- - -` 是分隔线，不能被当成下一个项。
+        if (isBlank(lines[index])) {
+          let lookahead = index + 1;
+          while (lookahead < lines.length && isBlank(lines[lookahead])) lookahead += 1;
+          const following = lines[lookahead] ?? '';
+          const nextBullet = BULLET.exec(following);
+          const nextMatch = nextBullet ?? (following ? ORDERED.exec(following) : null);
+          // 与当前开放段的项比较：空行前可能刚写过更深的嵌套项，末尾项并不
+          // 代表空行所在的层。同层同类型标记接的是同一个列表，否则就此结束。
+          if (
+            nextMatch &&
+            !HR.test(following) &&
+            indentOf(nextMatch[1]) === activeItem.level &&
+            (nextBullet === null) === activeItem.ordered
+          ) {
+            // 空行只需要一个来结束上一段；连续空行不重复写入。
+            if (activeLines[activeLines.length - 1] !== '') activeLines.push('');
+            trailingBlank = true;
+            index += 1;
+            continue;
+          }
         }
         break;
       }
