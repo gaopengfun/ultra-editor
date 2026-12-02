@@ -3,8 +3,11 @@ import { mount, type VueWrapper } from '@vue/test-utils';
 import UeDialog from './UeDialog.vue';
 
 let wrapper: VueWrapper;
+let extra: VueWrapper | undefined;
 
 afterEach(() => {
+  extra?.unmount();
+  extra = undefined;
   wrapper?.unmount();
   document.body.innerHTML = '';
 });
@@ -24,7 +27,8 @@ async function openDialog(props: Record<string, unknown> = {}, slots: Record<str
   return wrapper;
 }
 
-const press = (key: string, init: KeyboardEventInit = {}) =>
+// `keyCode` 是 jsdom 仍接受的遗留字段，但没有出现在 `KeyboardEventInit` 的类型里。
+const press = (key: string, init: KeyboardEventInit & { keyCode?: number } = {}) =>
   window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...init }));
 
 describe('UeDialog', () => {
@@ -101,6 +105,42 @@ describe('UeDialog', () => {
     await openDialog();
     press('Escape');
 
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false]);
+  });
+
+  // 组字时的 Escape 是取消候选词，对话框若跟着关掉，用户正在拼的内容就没了。
+  it('ignores an Escape that belongs to an IME composition', async () => {
+    await openDialog();
+
+    press('Escape', { isComposing: true });
+    press('Escape', { keyCode: 229 });
+
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined();
+  });
+
+  // 两个对话框同时开着时，一次 Escape 只能关掉最上面那个——底下那个通常正是
+  // 打开上面这个的入口，跟着一起关会让用户丢失上下文。
+  it('closes only the top-most dialog on Escape', async () => {
+    wrapper = mount(UeDialog, {
+      props: { modelValue: true, title: '底层' },
+      attachTo: document.body
+    });
+    extra = mount(UeDialog, {
+      props: { modelValue: true, title: '顶层' },
+      attachTo: document.body
+    });
+    const top = extra;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    press('Escape');
+    expect(top.emitted('update:modelValue')?.at(-1)).toEqual([false]);
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined();
+
+    // 顶层落下去之后，Escape 才轮到它下面那个。
+    await top.setProps({ modelValue: false });
+    top.unmount();
+    extra = undefined;
+    press('Escape');
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false]);
   });
 

@@ -1,11 +1,20 @@
+<script lang="ts">
+// 模块级计数器：`<script setup>` 里的顶层变量每个实例都会重置，同一页面挂两个
+// 编辑器时两个面板会拿到同一个叠放 id，一次 Escape 会把两个都丢掉。
+let seq = 0;
+</script>
+
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import UeIcon from './UeIcon.vue';
 import { clampToViewport } from '../composables/useFloating';
 import type { AIController } from '../composables/useAi';
-import type { MessageKey, Translator } from '@ultra-editor/core/lean';
+import { isTop, pop, push } from '../composables/useOverlayStack';
+import { isImeComposing, type MessageKey, type Translator } from '@ultra-editor/core/lean';
 
 const props = defineProps<{ controller: AIController; t: Translator }>();
+
+const OVERLAY_ID = `ai-panel-${(seq += 1)}`;
 
 const input = ref<HTMLInputElement>();
 const panel = ref<HTMLElement>();
@@ -63,21 +72,43 @@ onBeforeUnmount(() => {
 // running / done / error phases need a global handler.
 const onKey = (event: KeyboardEvent) => {
   if (event.key !== 'Escape' || state.value.phase === 'prompt') return;
+  // 组字中的 Escape 是取消候选词，不是要丢弃整次生成。
+  if (isImeComposing(event)) return;
+  // 上面还压着对话框时，这一击归对话框；否则一次按键会既关对话框又丢弃生成。
+  if (!isTop(OVERLAY_ID)) return;
   event.preventDefault();
   props.controller.discard();
 };
+
+// 输入框里的 Enter / Escape 直接落在面板自己的处理器上，同样要避开组字态。
+function onEnter(event: KeyboardEvent) {
+  if (isImeComposing(event)) return;
+  event.preventDefault();
+  props.controller.submit();
+}
+
+function onEscape(event: KeyboardEvent) {
+  if (isImeComposing(event)) return;
+  // 输入框通常在最上层，但上面新压了对话框、焦点还没来得及被抢走时，这一击
+  // 同样归对话框，别让面板抢着丢弃。
+  if (!isTop(OVERLAY_ID)) return;
+  event.preventDefault();
+  props.controller.discard();
+}
 
 watch(
   () => state.value.open,
   async (open) => {
     if (open) {
       lastFocused = document.activeElement as HTMLElement | null;
+      push(OVERLAY_ID);
       window.addEventListener('keydown', onKey, true);
       await nextTick();
       if (state.value.phase !== 'prompt') {
         panel.value!.querySelector<HTMLElement>('button:not([disabled])')!.focus();
       }
     } else {
+      pop(OVERLAY_ID);
       window.removeEventListener('keydown', onKey, true);
       lastFocused?.focus?.();
       lastFocused = null;
@@ -86,6 +117,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  pop(OVERLAY_ID);
   window.removeEventListener('keydown', onKey, true);
   lastFocused?.focus?.();
 });
@@ -143,8 +175,8 @@ watch(
           v-model="state.instruction"
           class="ue-input"
           :placeholder="promptPlaceholder"
-          @keydown.enter.prevent="controller.submit()"
-          @keydown.esc.prevent="controller.discard()"
+          @keydown.enter="onEnter"
+          @keydown.esc="onEscape"
         />
         <button
           type="button"

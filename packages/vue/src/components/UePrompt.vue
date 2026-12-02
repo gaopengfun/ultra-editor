@@ -2,7 +2,7 @@
 import { nextTick, ref, watch } from 'vue';
 import UeDialog from './UeDialog.vue';
 import type { PromptController } from '../composables/usePrompt';
-import type { Translator } from '@ultra-editor/core/lean';
+import { isImeComposing, type Translator } from '@ultra-editor/core/lean';
 
 let promptSeq = 0;
 
@@ -20,6 +20,15 @@ watch(
     input.value?.select();
   }
 );
+
+// 组字时的 Enter 是输入法选词，v-model 此刻还是旧值；放行会以旧文本确认并
+// 关闭对话框。preventDefault 也必须等确认不是组字之后再打——提前拦下会干扰
+// 输入法自己的按键处理。
+function onEnter(event: KeyboardEvent) {
+  if (isImeComposing(event)) return;
+  event.preventDefault();
+  props.controller.confirm();
+}
 </script>
 
 <template>
@@ -38,7 +47,7 @@ watch(
       class="ue-input"
       :class="{ 'ue-input--error': controller.state.error }"
       :placeholder="controller.state.placeholder"
-      @keydown.enter.prevent="controller.confirm()"
+      @keydown.enter="onEnter"
       @input="controller.state.error = null"
     />
     <p v-if="controller.state.error" class="ue-field__error">{{ controller.state.error }}</p>

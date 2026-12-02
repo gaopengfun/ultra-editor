@@ -1,7 +1,13 @@
+<script lang="ts">
+// 普通 script 块只在模块求值时执行一次。放在 `<script setup>` 里的顶层变量
+// 每个组件实例都会重新初始化，两个对话框会拿到同一个序号，叠放 id 也就撞了。
+let seq = 0;
+</script>
+
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-
-let seq = 0;
+import { isImeComposing } from '@ultra-editor/core/lean';
+import { isTop, pop, push } from '../composables/useOverlayStack';
 
 const props = withDefaults(
   defineProps<{ modelValue: boolean; title?: string; width?: string; closeLabel?: string }>(),
@@ -18,7 +24,11 @@ const emit = defineEmits<{
 
 const panel = ref<HTMLElement>();
 const body = ref<HTMLElement>();
-const titleId = `ue-dialog-title-${(seq += 1)}`;
+const id = (seq += 1);
+const titleId = `ue-dialog-title-${id}`;
+// 每个对话框拿到自己的叠放 id：同一页面可能同时开着两层（比如从提示框里再弹
+// 一个确认框），一次 Escape 只该关掉后来打开的那个。
+const overlayId = `ue-dialog-${id}`;
 let lastFocused: HTMLElement | null = null;
 
 const FOCUSABLE =
@@ -49,8 +59,12 @@ function close() {
 // Escape closes; Tab is trapped so keyboard focus can't wander onto the page
 // behind an aria-modal dialog (there is no real backdrop to stop it otherwise).
 const onKey = (event: KeyboardEvent) => {
+  // 组字时的 Enter / Escape 归输入法（选词、取消候选），对话框不该响应。
+  if (isImeComposing(event)) return;
   if (event.key === 'Escape') {
-    close();
+    // 只有栈顶的浮层响应 Escape：AI 面板可能在对话框下面跑着生成，两边都响应
+    // 会让一次按键既关对话框又丢掉生成内容。
+    if (isTop(overlayId)) close();
     return;
   }
   if (event.key !== 'Tab') return;
@@ -77,11 +91,13 @@ const onKey = (event: KeyboardEvent) => {
 
 function bind() {
   lastFocused = document.activeElement as HTMLElement | null;
+  push(overlayId);
   window.addEventListener('keydown', onKey, true);
   void nextTick(() => initialFocus()?.focus());
 }
 
 function unbind() {
+  pop(overlayId);
   window.removeEventListener('keydown', onKey, true);
   // 把焦点交还给打开对话框的元素。
   lastFocused?.focus?.();
@@ -102,6 +118,9 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  // 通过卸载父组件关闭会跳过 watcher 的 false 分支，叠放栈必须在这里也释放，
+  // 否则下面的浮层永远等不到 Escape。
+  pop(overlayId);
   window.removeEventListener('keydown', onKey, true);
   // 通过卸载父组件来关闭会跳过 watcher 的 false 分支，但焦点仍应回到它来时的
   // 位置。
