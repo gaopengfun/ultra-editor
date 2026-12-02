@@ -90,6 +90,20 @@ export async function assertOk(response: Response): Promise<void> {
   throw new Error(`ai-request-failed: ${response.status} ${detail}`);
 }
 
+/**
+ * Guard a 200 response that is not an event stream. A gateway that ignores
+ * `stream: true` answers with one JSON document; `readSSE` would find no
+ * `data:` events and the generation would come back silently empty, looking
+ * like success. Fail loudly instead, with the same bounded body detail
+ * `assertOk` uses.
+ */
+export async function assertEventStream(response: Response): Promise<void> {
+  const contentType = response.headers.get('content-type');
+  if (contentType?.includes('text/event-stream')) return;
+  const detail = await readErrorDetail(response);
+  throw new Error(`ai-non-streaming-response: ${detail}`);
+}
+
 async function readErrorDetail(response: Response): Promise<string> {
   if (!response.body) return '';
   const reader = response.body.getReader();

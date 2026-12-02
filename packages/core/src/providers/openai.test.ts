@@ -14,7 +14,8 @@ function sseResponse(sse: string): Response {
       controller.close();
     }
   });
-  return { ok: true, body } as unknown as Response;
+  const headers = new Headers({ 'content-type': 'text/event-stream' });
+  return { ok: true, body, headers } as unknown as Response;
 }
 
 async function collect(stream: AsyncIterable<string>): Promise<string[]> {
@@ -100,6 +101,21 @@ describe('createOpenAIProvider', () => {
     const provider = createOpenAIProvider({ fetch });
     await collect(provider.stream(request, signal()));
     expect(headers.Authorization).toBeUndefined();
+  });
+
+  it('200 非 SSE 响应报错而不是空成功', async () => {
+    // 网关忽略 `stream: true` 时回一份整段 JSON；旧实现把它读成空流，
+    // 用户只看到一次偷偷成功的空生成。
+    const fetch = () =>
+      Promise.resolve(
+        new Response('{"choices":[{"text":"hi"}]}', {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        })
+      );
+    const provider = createOpenAIProvider({ fetch });
+
+    await expect(collect(provider.stream(request, signal()))).rejects.toThrow(/non-streaming/i);
   });
 
   it('throws on a non-ok response', async () => {

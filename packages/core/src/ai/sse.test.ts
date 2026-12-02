@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assertOk, readSSE } from './sse';
+import { assertEventStream, assertOk, readSSE } from './sse';
 
 const encoder = new TextEncoder();
 
@@ -270,6 +270,33 @@ describe('readSSE', () => {
     controller.abort();
 
     expect((await stream.next()).done).toBe(true);
+  });
+});
+
+describe('assertEventStream', () => {
+  it('accepts an event-stream response, charset suffix included', async () => {
+    const response = new Response('', {
+      headers: { 'content-type': 'text/event-stream; charset=utf-8' }
+    });
+    await expect(assertEventStream(response)).resolves.toBeUndefined();
+  });
+
+  it('throws with a body detail truncated to 300 chars for a JSON response', async () => {
+    // A gateway that ignored `stream: true`: one JSON document instead of events.
+    const response = new Response('j'.repeat(500), {
+      status: 200,
+      headers: { 'content-type': 'application/json' }
+    });
+
+    await expect(assertEventStream(response)).rejects.toThrow(
+      /^ai-non-streaming-response: j{300}$/
+    );
+  });
+
+  it('treats a response with no content-type as non-streaming', async () => {
+    const response = { headers: new Headers(), body: null } as unknown as Response;
+
+    await expect(assertEventStream(response)).rejects.toThrow('ai-non-streaming-response: ');
   });
 });
 

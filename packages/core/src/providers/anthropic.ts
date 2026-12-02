@@ -1,6 +1,6 @@
 import type { AIProvider, AIRequest } from '../ai/types';
 import { promptFor, type Prompt } from '../ai/prompts';
-import { assertOk, readSSE } from '../ai/sse';
+import { assertEventStream, assertOk, readSSE } from '../ai/sse';
 
 export interface AnthropicProviderOptions {
   /**
@@ -68,6 +68,7 @@ export function createAnthropicProvider(options: AnthropicProviderOptions = {}):
       });
 
       await assertOk(response);
+      await assertEventStream(response);
 
       for await (const payload of readSSE(response, signal)) {
         let event: AnthropicEvent;

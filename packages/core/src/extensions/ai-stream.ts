@@ -66,7 +66,11 @@ function textToNodes(text: string, schema: EditorState['schema']): ProseMirrorNo
   const paragraph = schema.nodes.paragraph;
   const hardBreak = schema.nodes.hardBreak;
 
-  return text.split(/\n{2,}/).map((block) => {
+  // 有的网关会把换行改写成 CRLF；先统一成 `\n`，否则 `\r\n\r\n` 匹配不上
+  // 段落分隔，字面 `\r` 还会作为普通字符写进文档。
+  const normalized = text.replace(/\r\n?/g, '\n');
+
+  return normalized.split(/\n{2,}/).map((block) => {
     const lines = block.split('\n');
     const content: ProseMirrorNode[] = [];
     lines.forEach((line, index) => {
