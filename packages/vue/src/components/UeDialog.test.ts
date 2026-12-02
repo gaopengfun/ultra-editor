@@ -10,6 +10,7 @@ afterEach(() => {
   extra = undefined;
   wrapper?.unmount();
   document.body.innerHTML = '';
+  document.body.style.overflow = '';
 });
 
 const dialog = () => document.body.querySelector<HTMLElement>('.ue-dialog');
@@ -285,6 +286,59 @@ describe('UeDialog', () => {
 
     // Only the close that the setProps itself represents — no extra emit.
     expect(wrapper.emitted('update:modelValue')).toBeUndefined();
+  });
+
+  // 对话框声明了 aria-modal，背景页面就不该还能滚——滚轮和触摸会穿透面板，
+  // 把后面的正文一起滚走。
+  it('locks page scrolling while open and restores it on close', async () => {
+    await openDialog();
+    expect(document.body.style.overflow).toBe('hidden');
+
+    await wrapper.setProps({ modelValue: false });
+    expect(document.body.style.overflow).toBe('');
+  });
+
+  // 宿主页面可能自己给 body 设过 overflow；关闭时恢复这个原值而不是清空。
+  it('restores an overflow the host page had already set', async () => {
+    document.body.style.overflow = 'scroll';
+    await openDialog();
+    expect(document.body.style.overflow).toBe('hidden');
+
+    await wrapper.setProps({ modelValue: false });
+    expect(document.body.style.overflow).toBe('scroll');
+  });
+
+  // 从提示框里再弹确认框时两层对话框同时存在；关掉上面那个时背景必须仍然
+  // 锁着，否则用户滚动的还是后面的页面。
+  it('keeps the page locked until the last of two dialogs closes', async () => {
+    wrapper = mount(UeDialog, {
+      props: { modelValue: true, title: '底层' },
+      attachTo: document.body
+    });
+    extra = mount(UeDialog, {
+      props: { modelValue: true, title: '顶层' },
+      attachTo: document.body
+    });
+    const top = extra;
+    expect(document.body.style.overflow).toBe('hidden');
+
+    await top.setProps({ modelValue: false });
+    top.unmount();
+    extra = undefined;
+    expect(document.body.style.overflow).toBe('hidden');
+
+    await wrapper.setProps({ modelValue: false });
+    expect(document.body.style.overflow).toBe('');
+  });
+
+  // 通过卸载父组件关闭会跳过 watcher 的 false 分支，滚动锁必须在卸载钩子里
+  // 也释放，否则整个页面再也滚不动。
+  it('releases the scroll lock when unmounted while open', async () => {
+    wrapper = mount(UeDialog, { props: { modelValue: true }, attachTo: document.body });
+    expect(document.body.style.overflow).toBe('hidden');
+
+    wrapper.unmount();
+    expect(document.body.style.overflow).toBe('');
   });
 
   it('unbinds its key listener on unmount', async () => {

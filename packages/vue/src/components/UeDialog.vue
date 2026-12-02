@@ -8,6 +8,7 @@ let seq = 0;
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { isImeComposing } from '@ultra-editor/core/lean';
 import { isTop, pop, push } from '../composables/useOverlayStack';
+import { lockScroll, unlockScroll } from '../composables/useScrollLock';
 
 const props = withDefaults(
   defineProps<{ modelValue: boolean; title?: string; width?: string; closeLabel?: string }>(),
@@ -30,6 +31,9 @@ const titleId = `ue-dialog-title-${id}`;
 // 一个确认框），一次 Escape 只该关掉后来打开的那个。
 const overlayId = `ue-dialog-${id}`;
 let lastFocused: HTMLElement | null = null;
+// 关闭（watcher）和卸载（onBeforeUnmount）都会走到释放逻辑，但一次打开只能
+// 释放一次，否则叠放栈、键盘监听和滚动锁都会少释放一份。
+let bound = false;
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -93,15 +97,26 @@ function bind() {
   lastFocused = document.activeElement as HTMLElement | null;
   push(overlayId);
   window.addEventListener('keydown', onKey, true);
+  // 模态对话框打开时锁住页面滚动：没有这层锁，滚轮和触摸会在面板滚到底后
+  // 继续把后面的文章滚走，与 aria-modal 的语义矛盾。
+  lockScroll();
+  bound = true;
   void nextTick(() => initialFocus()?.focus());
 }
 
-function unbind() {
+function release() {
+  if (!bound) return;
+  bound = false;
   pop(overlayId);
   window.removeEventListener('keydown', onKey, true);
+  unlockScroll();
   // 把焦点交还给打开对话框的元素。
   lastFocused?.focus?.();
   lastFocused = null;
+}
+
+function unbind() {
+  release();
   emit('closed');
 }
 
@@ -118,14 +133,10 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  // 通过卸载父组件关闭会跳过 watcher 的 false 分支，叠放栈必须在这里也释放，
-  // 否则下面的浮层永远等不到 Escape。
-  pop(overlayId);
-  window.removeEventListener('keydown', onKey, true);
-  // 通过卸载父组件来关闭会跳过 watcher 的 false 分支，但焦点仍应回到它来时的
-  // 位置。
-  lastFocused?.focus?.();
-  lastFocused = null;
+  // 通过卸载父组件关闭会跳过 watcher 的 false 分支，叠放栈、键盘监听和滚动锁
+  // 都必须在这里也释放，否则下面的浮层永远等不到 Escape、页面也滚不动。焦点
+  // 仍应回到它来时的位置。
+  release();
 });
 </script>
 
