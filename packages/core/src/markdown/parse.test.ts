@@ -439,6 +439,14 @@ describe('block markdown', () => {
     expect(markdownToHTML('# #')).toBe('<h1></h1>');
   });
 
+  it('反转义标题文本结尾的井号', () => {
+    // 先剥结束序列再反转义：否则 `\#` 会被当成结束序列的一部分一起吃掉。
+    expect(markdownToHTML('## C \\#')).toBe('<h2>C #</h2>');
+    expect(markdownToHTML('## \\#')).toBe('<h2>#</h2>');
+    expect(markdownToHTML('## #\\#')).toBe('<h2>##</h2>');
+    expect(markdownToHTML('## C \\# ##')).toBe('<h2>C #</h2>');
+  });
+
   it('reads a bare list marker as an empty item', () => {
     expect(markdownToHTML('-\n- 有字')).toBe('<ul><li></li><li>有字</li></ul>');
     expect(markdownToHTML('1. 一\n2.\n3. 三')).toBe('<ol><li>一</li><li></li><li>三</li></ol>');

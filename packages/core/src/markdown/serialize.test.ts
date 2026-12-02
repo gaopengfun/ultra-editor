@@ -250,6 +250,20 @@ describe('document to markdown', () => {
     expect(roundTrip('## closed ##')).toBe('## closed');
   });
 
+  it('转义标题结尾会被当成结束序列吃掉的井号', () => {
+    // 空白后的井号串是 ATX 结束序列，整行只有井号则被读成空标题——两种情况
+    // 都会静默吞掉作者写的 `#`。转义最后一个井号，前面的反斜杠让两条规则都不再命中。
+    expect(toMarkdown('<h2>C #</h2>')).toBe('## C \\#');
+    expect(toMarkdown('<h2>#</h2>')).toBe('## \\#');
+    expect(toMarkdown('<h2>##</h2>')).toBe('## #\\#');
+    expect(roundTrip('## C \\#')).toBe('## C \\#');
+    expect(roundTrip('## \\#')).toBe('## \\#');
+    expect(roundTrip('## #\\#')).toBe('## #\\#');
+    // 空标题与普通标题的编码不受影响。
+    expect(toMarkdown('<h2></h2>')).toBe('## ##');
+    expect(toMarkdown('<h2>C#</h2>')).toBe('## C#');
+  });
+
   it('lengthens the fence when the code contains one', () => {
     expect(toMarkdown('<pre><code>```</code></pre>')).toBe('````\n```\n````');
   });

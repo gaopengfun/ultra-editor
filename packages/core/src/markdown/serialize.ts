@@ -26,6 +26,15 @@ const INLINE_ESCAPE = /([\\`*_[\]~])/g;
 const LEADING_SYMBOL = /^(\s*)([#>+\-|])/;
 const LEADING_NUMBER = /^(\s*)(\d+)([.)])/;
 
+/**
+ * 标题文本里会被 Markdown 当成语法的尾部井号。
+ *
+ * ATX 标题把“空白 + 井号串”读作结束序列，把整行只有井号读作空标题——两种
+ * 写法都会静默吞掉作者写的 `#`。`C#` 这类前面不是空白的井号不属于语法，
+ * 保持原样。
+ */
+const HEADING_TRAILING_HASH = /(^|[ \t])#+$/;
+
 function escapeInline(text: string): string {
   return text.replace(INLINE_ESCAPE, '\\$1');
 }
@@ -304,9 +313,13 @@ function serializeBlock(node: ProseMirrorNode, depth: number): string | null {
       // own and reads back as a paragraph — the words survive but the heading does
       // not. Folding the break into a space keeps both.
       const text = foldBreaks(serializeInline(node));
+      // 只转义井号串的最后一个：它前面的反斜杠让结束序列与空标题两条规则都
+      // 不再命中，`#\#` 里的第一个井号仍是字面量。仅 `#` 的标题同样走这里，
+      // 不会落进下面补井号的空标题分支。
+      const safe = HEADING_TRAILING_HASH.test(text) ? `${text.slice(0, -1)}\\#` : text;
       // 空标题不能只写 `## `：结尾空格会被文档级 trim（或编辑器）丢掉，再读
       // 就成了正文段落。解析器把“只有井号”的行认作空标题，所以补一段井号。
-      return text ? `${hashes} ${text}` : `${hashes} ${hashes}`;
+      return safe ? `${hashes} ${safe}` : `${hashes} ${hashes}`;
     }
 
     case 'codeBlock': {
