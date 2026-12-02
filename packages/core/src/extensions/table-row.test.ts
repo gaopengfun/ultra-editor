@@ -23,17 +23,22 @@ function makeEditor(content: string) {
  * geometry, so a row has to be given one before a drag means anything.
  */
 function layout(row: Element, top: number, height: number) {
-  row.getBoundingClientRect = () =>
-    ({
+  row.getBoundingClientRect = () => {
+    // 拖拽预览通过 decoration 写到行上的内联高度；浏览器会立即按它重排，
+    // jsdom 不会。桩读取内联高度，才能模拟「过期预览撑高后」的真实几何。
+    const inline = parseFloat((row as HTMLElement).style.height);
+    const actual = Number.isFinite(inline) ? inline : height;
+    return {
       top,
-      bottom: top + height,
-      height,
+      bottom: top + actual,
+      height: actual,
       left: 0,
       right: 0,
       width: 0,
       x: 0,
       y: top
-    }) as DOMRect;
+    } as DOMRect;
+  };
 }
 
 function mouse(target: EventTarget, type: string, clientY = 0) {
@@ -226,6 +231,40 @@ describe('ResizableTableRow drag', () => {
     mouse(document, 'mouseup', 150);
 
     // 残留监听若还在，会以旧拖拽的高度写只读文档。
+    expect(editor.getHTML()).not.toContain('height');
+  });
+
+  it('新拖拽按在行外时立即清掉旧预览', () => {
+    const [first] = rows();
+    layout(first, 0, 40);
+
+    mouse(first, 'mousedown', 40);
+    mouse(document, 'mousemove', 90);
+    expect(first.style.height).toBe('90px');
+    expect(marked().length).toBeGreaterThan(0);
+
+    // 丢失 mouseup 后，下一次按下落在行外的普通区域：旧预览和指示条
+    // 必须当场消失，而不是留到下一次 mousemove 才清。
+    mouse(editor.view.dom.querySelector(':scope > p')!, 'mousedown', 300);
+
+    expect(first.style.height).toBe('');
+    expect(marked()).toHaveLength(0);
+  });
+
+  it('新拖拽按在旧预览边缘时以真实行高为基线', () => {
+    const [first] = rows();
+    layout(first, 0, 40);
+
+    mouse(first, 'mousedown', 40);
+    mouse(document, 'mousemove', 90);
+    // 浏览器里行已被 decoration 撑到 90px，用户按着看到的「新边缘」再按一次。
+    expect(first.style.height).toBe('90px');
+
+    mouse(first, 'mousedown', 90);
+    mouse(document, 'mouseup', 90);
+
+    // 旧预览先清掉，几何回到真实的 40px；90 已不在抓取范围内，不该起
+    // 拖拽，更不该把过期的 90px 当成基线写进文档。
     expect(editor.getHTML()).not.toContain('height');
   });
 

@@ -170,8 +170,10 @@ function rowResizingPlugin() {
           if (!view.editable) return false;
           // 窗口外松开会让 mouseup 丢失，上一次拖拽的 document 监听仍然挂着。
           // `endDrag` 只有一个槽位，再起拖拽前必须先结束旧的，否则旧监听既无法
-          // 被后续的只读切换清理，也不会在销毁时解绑。
-          if (dragging) endDrag?.(false);
+          // 被后续的只读切换清理，也不会在销毁时解绑。这里必须连预览一起清掉：
+          // 它在 `rowBorderAt` 与 `startHeight` 读取之前执行，清掉后边缘判定和
+          // 高度基线才取到真实几何，而不是 decoration 撑出来的假高度。
+          if (dragging) endDrag?.();
           const info = rowBorderAt(view, event);
           if (!info) return false;
           event.preventDefault();
