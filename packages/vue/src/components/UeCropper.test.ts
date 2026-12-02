@@ -278,6 +278,31 @@ describe('the crop box', () => {
     expect(geometry()).toEqual({ left: '0px', top: '0px', width: '400px', height: '300px' });
   });
 
+  it('re-fits the preview when the stage is resized', async () => {
+    let fire: (() => void) | null = null;
+    class FakeResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        fire = () => callback([], {} as ResizeObserver);
+      }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    }
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+
+    await open();
+    await decode(800, 600);
+    expect(geometry()).toMatchObject({ width: '400px', height: '300px' });
+
+    // 窗口或布局变化让 stage 变小：预览必须按新尺寸重新缩放，而不是保持旧比例。
+    stage()!.getBoundingClientRect = () => rect(200, 150);
+    fire!();
+    await nextTick();
+
+    expect(geometry()).toMatchObject({ width: '200px', height: '150px' });
+    expect(image()?.style.width).toBe('200px');
+  });
+
   it('resizes from the south-east corner', async () => {
     await open();
     await decode();
