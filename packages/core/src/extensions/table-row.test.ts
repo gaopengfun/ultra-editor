@@ -194,15 +194,14 @@ describe('ResizableTableRow drag', () => {
     expect(editor.getHTML()).toBe('<p>表格没了</p>');
   });
 
-  it('commits a drag against the row it grabbed once the mark has been cleared', () => {
+  it('ends the previous drag when a new mousedown starts', () => {
     const [first, second] = rows();
     layout(first, 0, 40);
     layout(second, 40, 60);
 
     // A browser can swallow a mouseup — released outside the window, pressed
-    // again — which leaves the first drag armed while a second one starts. Both
-    // pointer-ups then fire; the first clears the plugin's mark, so the second
-    // finds nothing there and has only the row it grabbed to go on.
+    // again. The first drag must be disarmed by the second mousedown, so only
+    // the row that was actually grabbed last gets the committed height.
     mouse(first, 'mousedown', 40);
     mouse(second, 'mousedown', 100);
     mouse(document, 'mouseup', 150);
@@ -210,6 +209,24 @@ describe('ResizableTableRow drag', () => {
     const [top, bottom] = rows();
     expect(bottom.style.height).toBe('110px');
     expect(top.style.height).toBe('');
+  });
+
+  it('丢失 mouseup 后再次拖拽不会保留旧监听', () => {
+    const [first, second] = rows();
+    layout(first, 0, 40);
+    layout(second, 40, 60);
+
+    // 窗口外松开：第一次拖拽的监听仍挂在 document 上，随后用户回到页面，
+    // 直接在另一行重新按下。旧拖拽如果不先结束，它的监听就再也没有清理入口。
+    mouse(first, 'mousedown', 40);
+    mouse(second, 'mousedown', 100);
+
+    // 拖拽途中切成只读，之后唯一一次 mouseup 到达。
+    editor.setEditable(false);
+    mouse(document, 'mouseup', 150);
+
+    // 残留监听若还在，会以旧拖拽的高度写只读文档。
+    expect(editor.getHTML()).not.toContain('height');
   });
 
   it('ignores a mousedown that is nowhere near the row edge', () => {

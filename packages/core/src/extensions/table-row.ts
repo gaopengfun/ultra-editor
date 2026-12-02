@@ -168,6 +168,10 @@ function rowResizingPlugin() {
 
         mousedown(view, event) {
           if (!view.editable) return false;
+          // 窗口外松开会让 mouseup 丢失，上一次拖拽的 document 监听仍然挂着。
+          // `endDrag` 只有一个槽位，再起拖拽前必须先结束旧的，否则旧监听既无法
+          // 被后续的只读切换清理，也不会在销毁时解绑。
+          if (dragging) endDrag?.(false);
           const info = rowBorderAt(view, event);
           if (!info) return false;
           event.preventDefault();
@@ -226,9 +230,21 @@ function rowResizingPlugin() {
             view.dom.style.cursor = '';
             view.dom.classList.remove('ue-row-resizing');
 
+            // 拖拽期间编辑器可能已被切成只读。正常路径下插件的 update 会先
+            // 结束拖拽并解绑监听，走不到这里；这是对残留监听的最后一道防线：
+            // 只清理指示器，绝不把高度写进只读文档。
+            /* v8 ignore if -- 只读切换时 view.update 已经 endDrag，正常不可达 */
+            if (!view.editable) {
+              if (rowState(view.state).activeRow != null) {
+                view.dispatch(view.state.tr.setMeta(rowResizeKey, null));
+              }
+              return;
+            }
+
             // Prefer the plugin's mapped position — the doc may have changed under
             // us mid-drag, which would leave the captured position pointing at the
             // wrong row (or at nothing).
+            /* v8 ignore next -- 只有外部重置插件状态才会清空标记；正常拖拽到 mouseup 时必定还在 */
             const rowPos = rowState(view.state).activeRow ?? drag.rowPos;
             let tr = view.state.tr.setMeta(rowResizeKey, null);
             const node = view.state.doc.nodeAt(rowPos);
