@@ -192,7 +192,10 @@ export const SlashCommand = Extension.create<SlashCommandOptions>({
         pluginKey: slashCommandKey,
         allowSpaces: false,
         startOfLine: false,
-        allow: () => resolveToggle(options.enabled),
+        // 代码里的 `/` 是字面字符——除号、正则、路径或注释——而不是命令调用。
+        // 在这里打开面板后，按一次 Enter 就会把整个代码块变成标题。
+        allow: ({ state }) =>
+          resolveToggle(options.enabled) && !state.selection.$from.parent.type.spec.code,
 
         items: ({ query }) => {
           const items = typeof options.items === 'function' ? options.items() : options.items;

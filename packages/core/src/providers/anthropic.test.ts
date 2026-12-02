@@ -77,17 +77,36 @@ describe('createAnthropicProvider', () => {
       allowBrowser: true,
       model: 'claude-x'
     });
-    await collect(provider.stream(request, signal()));
+    const controller = new AbortController();
+    await collect(provider.stream(request, controller.signal));
 
     expect(captured?.url).toBe('https://proxy.test/v1/messages');
+    expect(captured?.init.method).toBe('POST');
+    expect(captured?.init.signal).toBe(controller.signal);
     const headers = captured?.init.headers as Record<string, string>;
     expect(headers['x-api-key']).toBe('secret');
     expect(headers['anthropic-version']).toBe('2023-06-01');
     expect(headers['anthropic-dangerous-direct-browser-access']).toBe('true');
     const body = JSON.parse(captured?.init.body as string);
     expect(body.model).toBe('claude-x');
+    // Messages API 两者都必需；没有 `stream` 时服务器只返回一份 JSON 文档，
+    // `readSSE` 什么都产不出来。
+    expect(body.stream).toBe(true);
+    expect(body.max_tokens).toBe(2048);
     expect(body.system).toContain('writing assistant');
     expect(body.messages[0].content).toContain('hello');
+  });
+
+  it('sends an explicitly configured max_tokens', async () => {
+    let body: Record<string, unknown> = {};
+    const fetch = ((_url: string, init: RequestInit) => {
+      body = JSON.parse(init.body as string) as Record<string, unknown>;
+      return Promise.resolve(sseResponse(STOP));
+    }) as unknown as typeof globalThis.fetch;
+
+    await collect(createAnthropicProvider({ fetch, maxTokens: 512 }).stream(request, signal()));
+
+    expect(body.max_tokens).toBe(512);
   });
 
   it('omits the browser-access header by default', async () => {

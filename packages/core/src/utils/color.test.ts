@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contrastText, hexToHsv, hsvToHex, normalizeHex } from './color';
+import { contrastText, hexToHsv, hsvToHex, normalizeHex, readableInk } from './color';
 
 const DARK = '#1f2937';
 const LIGHT = '#ffffff';
@@ -49,6 +49,35 @@ describe('contrastText', () => {
     expect(contrastText('transparent')).toBe(LIGHT);
     expect(contrastText('#ff')).toBe(LIGHT);
     expect(contrastText('')).toBe(LIGHT);
+  });
+});
+
+describe('readableInk', () => {
+  it('derives ink for a colour with an opaque background', () => {
+    expect(readableInk('#111111')).toBe(LIGHT);
+    expect(readableInk('#fef08a')).toBe(DARK);
+    expect(readableInk('rgba(17, 17, 17, 1)')).toBe(LIGHT);
+  });
+
+  it('declines a semi-transparent fill instead of measuring its raw channels', () => {
+    // rgba(0,0,0,0.1) 合成到页面上接近白色；按通道当纯黑会派生白字。
+    expect(readableInk('rgba(0, 0, 0, 0.1)')).toBeNull();
+    expect(readableInk('rgba(0, 0, 0, 0.5)')).toBeNull();
+    expect(readableInk('rgba(0, 0, 0, 50%)')).toBeNull();
+  });
+
+  it('declines backgrounds it cannot measure', () => {
+    expect(readableInk('')).toBeNull();
+    expect(readableInk('transparent')).toBeNull();
+    expect(readableInk('yellow')).toBeNull();
+    expect(readableInk('hsl(0 0% 100%)')).toBeNull();
+  });
+
+  it('declines fully transparent and malformed alpha channels', () => {
+    expect(readableInk('rgba(0, 0, 0, 0)')).toBeNull();
+    expect(readableInk('rgb(0 0 0 / 0)')).toBeNull();
+    expect(readableInk('rgba(0, 0, 0, nope)')).toBeNull();
+    expect(readableInk('rgba(0, 0, 0, 0%)')).toBeNull();
   });
 });
 

@@ -24,6 +24,9 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
+    // 驱动编辑器的测试套件（图片上传、斜杠面板）会在完整的 jsdom 编辑器里跑
+    // 真实计时器；整套用例在慢机器上并行运行时，默认的 5 秒余量不够。
+    testTimeout: 15000,
     include: ['packages/*/src/**/*.test.ts', 'packages/*/tests/**/*.test.ts'],
     coverage: {
       provider: 'v8',

@@ -116,3 +116,32 @@ export function contrastText(color: string): string {
   const onLight = contrastRatio(background, INK_LIGHT_LUMINANCE);
   return onDark > onLight ? INK_DARK : INK_LIGHT;
 }
+
+/** 这些取值表示「没有背景」，而不是一种可以测量的颜色。 */
+const UNPAINTABLE = /^(?:transparent|inherit|initial|unset|revert|revert-layer|currentcolor)$/i;
+
+function alphaOf(color: string): number {
+  const match = /^rgba?\((.*)\)$/i.exec(color.trim());
+  if (!match) return 1;
+  const parts = match[1].split(/[,\s/]+/).filter(Boolean);
+  if (parts.length < 4) return 1;
+  const value = parts[3];
+  return value.endsWith('%') ? Number(value.slice(0, -1)) / 100 : Number(value);
+}
+
+/**
+ * 为背景推导文字色；背景无法测量时返回 null。
+ *
+ * `contrastText` 对无法解析的颜色故意回答白色，这对只拿着一个颜色的调用方没问题。
+ * 表格单元格不同：背景来自任意导入的 HTML，一个命名色或透明填充会让这个兜底
+ * 变成不可见的白字并被持久化。这些情况干脆不派生颜色，沿用主题自己的文字色。
+ */
+export function readableInk(color: string): string | null {
+  const value = color.trim();
+  if (!value || UNPAINTABLE.test(value)) return null;
+  if (!parseColor(value)) return null;
+  const alpha = alphaOf(value);
+  // 只对完全不透明的背景派生文字色：半透明色要先与页面底色合成才能测量，
+  // 直接拿原始 RGB 会把 rgba(0, 0, 0, 0.1) 当成纯黑而写出白字。
+  return Number.isFinite(alpha) && alpha === 1 ? contrastText(value) : null;
+}

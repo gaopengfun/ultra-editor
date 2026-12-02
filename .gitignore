@@ -7,3 +7,4 @@ coverage/
 *.tgz
 docs/.vitepress/cache/
 docs/.vitepress/dist/
+.playwright-mcp/

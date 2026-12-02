@@ -171,10 +171,10 @@
 }
 
 .ue-popover__panel {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  z-index: 40;
+  /* 相对视口定位，祖先的 `overflow: hidden` 就无法裁掉它；组件再用 useFloating
+     夹取位置。 */
+  position: fixed;
+  z-index: 3000;
   padding: 10px;
   background: var(--ue-surface);
   border: 1px solid var(--ue-border);

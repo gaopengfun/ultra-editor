@@ -110,6 +110,58 @@ describe('ImageUpload commands', () => {
     expect(onUploadError).not.toHaveBeenCalled();
   });
 
+  it('keeps edits made earlier in the same chain', async () => {
+    const editor = makeEditor({ upload: { upload } });
+
+    editor.chain().insertContent('X').uploadImages([imageFile()]).run();
+    await flush();
+
+    const html = editor.getHTML();
+    expect(html).toContain('X');
+    expect(html).toContain('src="https://cdn.test/a.png"');
+    expect(html.indexOf('X')).toBeLessThan(html.indexOf('<img'));
+  });
+
+  it('uploads at the selection a chain moved to', async () => {
+    const editor = makeEditor({ upload: { upload } }, '<p>第一段</p><p>第二段</p>');
+
+    editor.chain().setTextSelection(4).uploadImages([imageFile()]).run();
+    await flush();
+
+    const html = editor.getHTML();
+    expect(html.indexOf('第一段')).toBeLessThan(html.indexOf('<img'));
+    expect(html.indexOf('<img')).toBeLessThan(html.indexOf('第二段'));
+  });
+
+  it('uploads every batch when one chain calls uploadImages twice', async () => {
+    const editor = makeEditor({ upload: { upload } });
+
+    editor
+      .chain()
+      .uploadImages([imageFile('a.png')])
+      .uploadImages([imageFile('b.png')])
+      .run();
+    await flush();
+
+    // 同一条链共享一个 tr：后一次命令不能覆盖前一次的启动请求。
+    expect(upload).toHaveBeenCalledTimes(2);
+    const html = editor.getHTML();
+    expect(html).toContain('alt="a.png"');
+    expect(html).toContain('alt="b.png"');
+  });
+
+  it('uploads at the selection the chain ends with', async () => {
+    const editor = makeEditor({ upload: { upload } }, '<p>第一段</p><p>第二段</p>');
+
+    // 命令在链中间调用，但上传位置应取链结束时的选区（第一段末尾）。
+    editor.chain().uploadImages([imageFile()]).setTextSelection(4).run();
+    await flush();
+
+    const html = editor.getHTML();
+    expect(html.indexOf('第一段')).toBeLessThan(html.indexOf('<img'));
+    expect(html.indexOf('<img')).toBeLessThan(html.indexOf('第二段'));
+  });
+
   it('refuses an empty file list', () => {
     const editor = makeEditor({ upload: { upload } });
 
@@ -328,6 +380,8 @@ describe('ImageUpload placeholder', () => {
     const editor = makeEditor({ upload: { upload: () => pending.promise } });
 
     editor.commands.uploadImages([imageFile()]);
+    // 插件会在 dispatch 落定后从微任务里启动上传。
+    await Promise.resolve();
     expect(placeholders(editor)).toBe(1);
     // The placeholder is a decoration, so it never reaches the serialised HTML.
     expect(editor.getHTML()).toBe('<p>正文</p>');
@@ -352,6 +406,7 @@ describe('ImageUpload placeholder', () => {
     editor.commands.uploadImages([imageFile('a.png')]);
     editor.commands.setTextSelection(editor.state.doc.content.size - 1);
     editor.commands.uploadImages([imageFile('b.png')]);
+    await Promise.resolve();
     expect(placeholders(editor)).toBe(2);
 
     // The second upload finishes first: it must not consume the first one's spot.
@@ -369,7 +424,7 @@ describe('ImageUpload placeholder', () => {
     );
   });
 
-  it('inserts each image as soon as it finishes without waiting for a slow sibling', async () => {
+  it('keeps file order even when a later file finishes first', async () => {
     const first = deferred<string>();
     const second = deferred<string>();
     upload = vi
@@ -379,12 +434,14 @@ describe('ImageUpload placeholder', () => {
     const editor = makeEditor({ upload: { upload } });
 
     editor.commands.uploadImages([imageFile('first.png'), imageFile('second.png')]);
+    await Promise.resolve();
     expect(placeholders(editor)).toBe(2);
 
+    // 第二个结果被缓冲在第一个后面：此时还没有插入任何图片。
     second.resolve('https://cdn.test/second.png');
     await flush();
-    expect(placeholders(editor)).toBe(1);
-    expect(editor.getHTML()).toContain('https://cdn.test/second.png');
+    expect(placeholders(editor)).toBe(2);
+    expect(editor.getHTML()).not.toContain('https://cdn.test/second.png');
     expect(editor.getHTML()).not.toContain('https://cdn.test/first.png');
 
     first.resolve('https://cdn.test/first.png');
@@ -418,6 +475,7 @@ describe('ImageUpload placeholder', () => {
       imageFile('c.png'),
       imageFile('d.png')
     ]);
+    await Promise.resolve();
 
     expect(placeholders(editor)).toBe(4);
     expect(upload).toHaveBeenCalledTimes(2);
@@ -425,16 +483,24 @@ describe('ImageUpload placeholder', () => {
 
     pending[1].resolve('https://cdn.test/b.png');
     await flush();
+    // 整批落定前结果都会缓冲；空出来的 worker 仍会启动 c。
     expect(upload).toHaveBeenCalledTimes(3);
-    expect(editor.getHTML()).toContain('https://cdn.test/b.png');
+    expect(editor.getHTML()).not.toContain('https://cdn.test/b.png');
+    expect(placeholders(editor)).toBe(4);
     expect(peak).toBe(2);
 
     pending[0].resolve('https://cdn.test/a.png');
     await flush();
     expect(upload).toHaveBeenCalledTimes(4);
+    expect(editor.getHTML()).not.toContain('<img');
+
     pending.slice(2).forEach((gate, index) => gate.resolve(`https://cdn.test/${index}.png`));
     await flush();
     expect(placeholders(editor)).toBe(0);
+    const html = editor.getHTML();
+    expect(html.indexOf('https://cdn.test/a.png')).toBeLessThan(
+      html.indexOf('https://cdn.test/b.png')
+    );
   });
 
   it('leaves no debris behind when the upload fails', async () => {
@@ -443,6 +509,7 @@ describe('ImageUpload placeholder', () => {
     const before = editor.getHTML();
 
     editor.commands.uploadImages([imageFile()]);
+    await Promise.resolve();
     expect(placeholders(editor)).toBe(1);
 
     pending.reject(new Error('507'));
@@ -461,6 +528,7 @@ describe('ImageUpload placeholder', () => {
     const editor = makeEditor({ upload: { upload: () => pending.promise } });
 
     editor.commands.uploadImages([imageFile()]);
+    await Promise.resolve();
     expect(placeholders(editor)).toBe(1);
 
     // The user rewrote the block while the upload was in flight — there is no
@@ -474,6 +542,17 @@ describe('ImageUpload placeholder', () => {
     expect(editor.getHTML()).toBe('<p>换了内容</p>');
   });
 
+  it('never starts uploads when torn down before the microtask runs', async () => {
+    const editor = makeEditor({ upload: { upload } });
+
+    editor.commands.uploadImages([imageFile()]);
+    editor.destroy();
+
+    // 插件从微任务里排队启动上传；到那时视图已经销毁。
+    await Promise.resolve();
+    expect(upload).not.toHaveBeenCalled();
+  });
+
   it('abandons an upload that lands after the editor is torn down', async () => {
     const succeed = deferred<string>();
     const fail = deferred<string>();
@@ -484,6 +563,8 @@ describe('ImageUpload placeholder', () => {
     const editor = makeEditor({ upload: { upload }, onUploadError });
 
     editor.commands.uploadImages([imageFile('a.png'), imageFile('b.png')]);
+    // 先让上传启动，teardown 之前这些 promise 才挂上处理器。
+    await Promise.resolve();
     editor.destroy();
 
     succeed.resolve('https://cdn.test/late.png');

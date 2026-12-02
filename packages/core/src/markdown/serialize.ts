@@ -131,8 +131,21 @@ function serializeInline(node: ProseMirrorNode): string {
       return;
     }
 
+    // 分隔符只有紧挨非空白字符时才有意义，所以标记边缘的空白必须留在标记外面。
+    // 写成 `**word **` 时，解析器读到的是斜体和字面星号，而不是粗体。
+    const leading = /^\s*/.exec(text)![0];
+    const trailing = /\s*$/.exec(text)![0];
+    const core = text.slice(leading.length, text.length - trailing.length);
+    if (!core) {
+      out += escapeInline(text);
+      return;
+    }
+
     // Inner marks first, so `**[link](x)**` nests the way Markdown reads it.
-    out += child.marks.reduce<string>((acc, mark) => applyMark(mark, acc), escapeInline(text));
+    out +=
+      leading +
+      child.marks.reduce<string>((acc, mark) => applyMark(mark, acc), escapeInline(core)) +
+      trailing;
   });
 
   return out;
@@ -217,7 +230,11 @@ function serializeListItem(item: ProseMirrorNode, depth: number): string {
     const block = serializeBlock(child, depth);
     if (block === null) return;
     const nested = child.type.name === 'bulletList' || child.type.name === 'orderedList';
-    out = out ? `${out}${nested ? '\n' : '\n\n'}${block}` : block;
+    // 嵌套列表直接接在父项后面（空行会让该项变成松散项）。例外是以非 1 开头
+    // 的有序列表：没有空行时，解析器会把标记当成段落正文，因为非 1 的项
+    // 无法打断段落。
+    const startsMidway = child.type.name === 'orderedList' && (child.attrs.start as number) !== 1;
+    out = out ? `${out}${nested && !startsMidway ? '\n' : '\n\n'}${block}` : block;
   });
   return out;
 }
@@ -269,11 +286,15 @@ function serializeBlock(node: ProseMirrorNode, depth: number): string | null {
       // clamp is what keeps a host's extra level from emitting `####### `.
       /* v8 ignore next */
       const level = Math.min(6, Math.max(1, (node.attrs.level as number | undefined) ?? 1));
+      const hashes = '#'.repeat(level);
       // An ATX heading is one line by definition, so a hard break inside one has
       // nowhere to go. Written out, the rest of the heading lands on a line of its
       // own and reads back as a paragraph — the words survive but the heading does
       // not. Folding the break into a space keeps both.
-      return `${'#'.repeat(level)} ${foldBreaks(serializeInline(node))}`;
+      const text = foldBreaks(serializeInline(node));
+      // 空标题不能只写 `## `：结尾空格会被文档级 trim（或编辑器）丢掉，再读
+      // 就成了正文段落。解析器把“只有井号”的行认作空标题，所以补一段井号。
+      return text ? `${hashes} ${text}` : `${hashes} ${hashes}`;
     }
 
     case 'codeBlock': {
@@ -323,7 +344,8 @@ function serializeBlock(node: ProseMirrorNode, depth: number): string | null {
 
 /** Serialise a whole ProseMirror document to Markdown. */
 export function docToMarkdown(doc: ProseMirrorNode): string {
-  return serializeBlocks(doc, 0)
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+  // 不再对整个文档折叠换行：围栏代码块里的内容就是 Markdown 自己的文本，
+  // 其中连续三个换行（比如 Python 顶层定义之间的两个空行）属于内容，
+  // 而不是块与块的间距。
+  return serializeBlocks(doc, 0).trim();
 }

@@ -13,7 +13,8 @@
  * than `<body>` will not reach the teleported surfaces.
  */
 
-:root {
+:root,
+[data-theme='light'] {
   --ue-primary: #5b5bd6;
   --ue-primary-rgb: 91 91 214;
   --ue-on-primary: #ffffff;

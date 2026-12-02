@@ -21,7 +21,13 @@ function flyout() {
   return element;
 }
 
-function mountFloating(options: { element?: HTMLElement | null; closeOnScroll?: boolean } = {}) {
+function mountFloating(
+  options: {
+    element?: HTMLElement | null;
+    closeOnScroll?: boolean;
+    inside?: () => Element | null;
+  } = {}
+) {
   const visible = ref(false);
   const anchor = ref<FloatingAnchor>({ x: 0, y: 0 });
   const close = vi.fn();
@@ -30,12 +36,10 @@ function mountFloating(options: { element?: HTMLElement | null; closeOnScroll?: 
   const wrapper = mount(
     defineComponent({
       setup() {
-        floating = useFloating(
-          visible,
-          anchor,
-          close,
-          options.closeOnScroll === undefined ? {} : { closeOnScroll: options.closeOnScroll }
-        );
+        floating = useFloating(visible, anchor, close, {
+          ...(options.closeOnScroll === undefined ? {} : { closeOnScroll: options.closeOnScroll }),
+          ...(options.inside ? { inside: options.inside } : {})
+        });
         if (options.element !== null) floating.element.value = options.element ?? surface();
         return () => null;
       }
@@ -150,6 +154,19 @@ describe('useFloating', () => {
     expect(floating.close).toHaveBeenCalledTimes(1);
   });
 
+  it('stays open on a mousedown inside the element that owns it', async () => {
+    const owner = document.createElement('button');
+    document.body.appendChild(owner);
+    const floating = mountFloating({ inside: () => owner });
+    await open(floating);
+
+    mousedown(owner);
+    expect(floating.close).not.toHaveBeenCalled();
+
+    mousedown(document.body);
+    expect(floating.close).toHaveBeenCalledTimes(1);
+  });
+
   it('ignores a mousedown that comes from a flyout it opened', async () => {
     const floating = mountFloating();
     await open(floating);
@@ -206,6 +223,26 @@ describe('useFloating', () => {
     await open(floating);
 
     window.dispatchEvent(new Event('scroll'));
+
+    expect(floating.close).not.toHaveBeenCalled();
+  });
+
+  it('leaves the surface open when its own content scrolls', async () => {
+    const element = surface();
+    const floating = mountFloating({ element });
+    await open(floating);
+
+    // 较高的菜单会滚动自己的主体；这不能被当成页面在移动。
+    (element.firstChild as HTMLElement).dispatchEvent(new Event('scroll'));
+
+    expect(floating.close).not.toHaveBeenCalled();
+  });
+
+  it('leaves the surface open when a flyout scrolls', async () => {
+    const floating = mountFloating();
+    await open(floating);
+
+    (flyout().firstChild as HTMLElement).dispatchEvent(new Event('scroll'));
 
     expect(floating.close).not.toHaveBeenCalled();
   });

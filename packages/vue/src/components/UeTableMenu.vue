@@ -163,6 +163,7 @@ watch(
       :label="t('table.cellColor')"
       :clear-label="t('table.clearColor')"
       :t="t"
+      :trigger="colorRow"
       @update:model-value="setColor"
       @clear="clearColor"
       @close="closeColor"

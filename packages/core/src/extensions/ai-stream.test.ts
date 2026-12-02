@@ -260,3 +260,48 @@ describe('AIStream', () => {
     });
   });
 });
+
+// 空块不只有段落：`/write` 在空标题、空代码块里同样会吞掉块本身。撤销时
+// 必须按原类型重建，否则作者得到的是一个空段落，结构被悄悄改掉。
+// 空块放在文档开头：放在结尾会触发 TrailingNode 自动补段落，掩盖被测行为。
+describe('generating from an empty non-paragraph block', () => {
+  it('gives the empty heading back on discard instead of a paragraph', () => {
+    const heading = makeEditor('<h2></h2><p>正文</p>');
+    const before = heading.getHTML();
+    heading.commands.setTextSelection(1);
+
+    heading.commands.aiStreamStart();
+    heading.commands.aiStreamSet('AI 内容');
+    heading.commands.aiStreamDiscard();
+
+    expect(heading.getHTML()).toBe(before);
+  });
+
+  it('gives the empty heading back on undo after accepting', () => {
+    const heading = makeEditor('<h2></h2><p>正文</p>');
+    const before = heading.getHTML();
+    heading.commands.setTextSelection(1);
+
+    heading.commands.aiStreamStart();
+    heading.commands.aiStreamSet('AI 内容');
+    heading.commands.aiStreamAccept();
+    // 生成结果本身按段落写入。
+    expect(heading.getHTML()).toBe('<p>AI 内容</p><p>正文</p>');
+
+    heading.commands.undo();
+    expect(heading.getHTML()).toBe(before);
+  });
+
+  it('gives an empty code block back on discard', () => {
+    const code = makeEditor('<pre><code></code></pre><p>正文</p>');
+    const before = code.getHTML();
+    // 空 codeBlock 位于 0..2，光标在块内只有位置 1。
+    code.commands.setTextSelection(1);
+
+    code.commands.aiStreamStart();
+    code.commands.aiStreamSet('AI 内容');
+    code.commands.aiStreamDiscard();
+
+    expect(code.getHTML()).toBe(before);
+  });
+});

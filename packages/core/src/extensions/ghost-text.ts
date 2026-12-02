@@ -227,8 +227,14 @@ export const GhostText = Extension.create<GhostTextOptions>({
               }
             } catch (error) {
               if (!isAbortError(error)) {
-                // A failed completion nobody asked for should stay invisible.
+                // 失败的建议不能留在屏幕上：已经流出的半截文本必须清掉，
+                // 否则 Tab 会把不完整的内容插进正文。
                 cancel();
+                if (!editorView.isDestroyed) {
+                  editorView.dispatch(
+                    editorView.state.tr.setMeta(ghostKey, { clear: true } satisfies GhostMeta)
+                  );
+                }
               }
             }
           };

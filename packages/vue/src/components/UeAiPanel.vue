@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import UeIcon from './UeIcon.vue';
+import { clampToViewport } from '../composables/useFloating';
 import type { AIController } from '../composables/useAi';
 import type { MessageKey, Translator } from '@ultra-editor/core/lean';
 
@@ -9,7 +10,53 @@ const props = defineProps<{ controller: AIController; t: Translator }>();
 const input = ref<HTMLInputElement>();
 const panel = ref<HTMLElement>();
 const state = computed(() => props.controller.state);
+const position = ref({ left: 0, top: 0 });
+let observer: ResizeObserver | null = null;
 let lastFocused: HTMLElement | null = null;
+
+/**
+ * 按面板的实际测量高度来摆放。
+ *
+ * 锚点在面板存在之前就已算出，只能猜个大小；一次转换结果可能把正文撑高数百
+ * 像素，过去会把底部按钮（接受 / 停止 / 重试）挤出视口，且无法滚动到。每次
+ * 尺寸增长都会被观察到并重新夹取。
+ */
+async function place() {
+  await nextTick();
+  const element = panel.value;
+  if (!element) return;
+  position.value = clampToViewport(
+    { x: state.value.anchor.x, y: state.value.anchor.y },
+    { width: element.offsetWidth, height: element.offsetHeight },
+    16
+  );
+}
+
+watch(
+  () => [state.value.open, state.value.anchor.x, state.value.anchor.y],
+  () => {
+    if (state.value.open) void place();
+  },
+  { immediate: true }
+);
+
+watch(
+  () => state.value.open,
+  (open) => {
+    observer?.disconnect();
+    observer = null;
+    if (!open || typeof ResizeObserver === 'undefined') return;
+    observer = new ResizeObserver(() => void place());
+    // 在 post 刷新阶段执行：只要 `open` 为 true，`v-if` 面板此刻已在 DOM 中。
+    observer.observe(panel.value!);
+  },
+  { flush: 'post' }
+);
+
+onBeforeUnmount(() => {
+  observer?.disconnect();
+  observer = null;
+});
 
 // Escape dismisses the panel from any phase. The prompt input owns it while
 // shown (it also stops the keystroke reaching the document), so only the
@@ -79,7 +126,7 @@ watch(
       v-if="state.open"
       ref="panel"
       class="ue-ai-panel"
-      :style="{ left: state.anchor.x + 'px', top: state.anchor.y + 'px' }"
+      :style="{ left: position.left + 'px', top: position.top + 'px' }"
       role="dialog"
       tabindex="-1"
       :aria-label="title"

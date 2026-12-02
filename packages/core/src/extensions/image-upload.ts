@@ -1,4 +1,5 @@
 import { Extension } from '@tiptap/core';
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { EditorView } from '@tiptap/pm/view';
@@ -41,12 +42,26 @@ declare module '@tiptap/core' {
   }
 }
 
-interface PlaceholderMeta {
-  add?: Array<{ id: symbol; pos: number; side: number }>;
-  remove?: symbol;
+interface UploadStart {
+  files: File[];
 }
 
-const uploadKey = new PluginKey<DecorationSet>('ueImageUpload');
+interface PlaceholderMeta {
+  add?: Array<{ id: symbol; pos: number; side: number }>;
+  remove?: symbol[];
+  /**
+   * 由 `uploadImages` 写在 Tiptap 即将 dispatch 的事务上。用数组而不是单个
+   * 请求：一条 chain 可以调用命令多次，它们共享同一个事务，后一次不能覆盖前一次。
+   */
+  starts?: UploadStart[];
+}
+
+interface UploadPluginState {
+  decorations: DecorationSet;
+  pending?: UploadStart[];
+}
+
+const uploadKey = new PluginKey<UploadPluginState>('ueImageUpload');
 
 function placeholderWidget(): HTMLElement {
   const element = document.createElement('span');
@@ -57,9 +72,10 @@ function placeholderWidget(): HTMLElement {
 
 /** Where a given placeholder currently sits, or null if it's been removed. */
 function placeholderPos(view: EditorView, id: symbol): number | null {
-  const decorations = uploadKey.getState(view.state);
-  const found = decorations?.find(undefined, undefined, (spec) => spec.id === id);
-  return found?.length ? found[0].from : null;
+  const found = uploadKey
+    .getState(view.state)!
+    .decorations.find(undefined, undefined, (spec) => spec.id === id);
+  return found.length ? found[0].from : null;
 }
 
 const isImage = (file: File) => file.type.startsWith('image/');
@@ -108,14 +124,12 @@ export const ImageUpload = Extension.create<ImageUploadOptions>({
           // fire real network requests just to answer "is this possible?".
           if (!dispatch) return true;
 
-          // Placeholders are dispatched straight to the view (each upload resolves
-          // on its own schedule). Tiptap would otherwise follow up by dispatching
-          // the transaction it prepared from the pre-placeholder state, which
-          // ProseMirror rejects: "Applying a mismatched transaction".
-          tr.setMeta('preventDispatch', true);
-
-          const { view } = editor;
-          startUploads(view, list, this.options, view.state.selection.from);
+          // 标记事务而不是吞掉它：chain 里其他命令的编辑仍要 dispatch。
+          // 插件在 Tiptap 应用该事务后启动上传；同一事务可能已排队过其他批次。
+          const queued = (tr.getMeta(uploadKey) as PlaceholderMeta | undefined)?.starts ?? [];
+          tr.setMeta(uploadKey, {
+            starts: [...queued, { files: list }]
+          } satisfies PlaceholderMeta);
           return true;
         }
     };
@@ -125,12 +139,12 @@ export const ImageUpload = Extension.create<ImageUploadOptions>({
     const options = this.options;
 
     return [
-      new Plugin<DecorationSet>({
+      new Plugin<UploadPluginState>({
         key: uploadKey,
         state: {
-          init: () => DecorationSet.empty,
-          apply(tr, set) {
-            let next = set.map(tr.mapping, tr.doc);
+          init: () => ({ decorations: DecorationSet.empty }),
+          apply(tr, current) {
+            let next = current.decorations.map(tr.mapping, tr.doc);
             const meta = tr.getMeta(uploadKey) as PlaceholderMeta | undefined;
             if (meta?.add && isBrowser()) {
               const missing = meta.add.filter(
@@ -144,15 +158,32 @@ export const ImageUpload = Extension.create<ImageUploadOptions>({
               );
             }
             if (meta?.remove) {
-              next = next.remove(
-                next.find(undefined, undefined, (spec) => spec.id === meta.remove)
-              );
+              meta.remove.forEach((id) => {
+                next = next.remove(next.find(undefined, undefined, (spec) => spec.id === id));
+              });
             }
-            return next;
+            // 后续事务会清空请求；此时插件已经把上传排进微任务了。
+            return { decorations: next, pending: meta?.starts };
           }
         },
+        view() {
+          return {
+            update(currentView) {
+              const pending = uploadKey.getState(currentView.state)?.pending;
+              if (!pending?.length) return;
+              // 位置取事务应用后的选区：命令可能在链中间调用，链尾还可能移动选区。
+              const pos = currentView.state.selection.from;
+              // 从微任务里 dispatch：同步启动会在 ProseMirror 自己的 update 中
+              // 再 dispatch 占位符事务。
+              queueMicrotask(() => {
+                if (currentView.isDestroyed) return;
+                pending.forEach(({ files }) => startUploads(currentView, files, options, pos));
+              });
+            }
+          };
+        },
         props: {
-          decorations: (state) => uploadKey.getState(state),
+          decorations: (state) => uploadKey.getState(state)!.decorations,
 
           handlePaste(view, event) {
             if (!view.editable) return false;
@@ -215,24 +246,42 @@ function startUploads(
     } satisfies PlaceholderMeta)
   );
 
+  // 上传完成的先后取决于网络，但文档必须保持用户选择的顺序。结果按批次缓冲，
+  // 等本批全部落定后再按文件顺序一起插入。逐个插入保证不了顺序：在段落边界，
+  // ProseMirror 的 fitter 会相对于共享的占位符位置移动每张图片，第二个文件
+  // 跑到第一个前面正是这样发生的。
+  const batch: UploadBatch = { entries, results: new Map() };
   let next = 0;
   const worker = async () => {
     while (next < entries.length) {
       const entry = entries[next++];
-      await finishUpload(view, entry.file, entry.id, options, max);
+      await finishUpload(view, entry, batch, options, max);
     }
   };
   const concurrency = Math.min(resolveUploadConcurrency(options.concurrency), entries.length);
   void Promise.all(Array.from({ length: concurrency }, () => worker()));
 }
 
+interface UploadEntry {
+  file: File;
+  id: symbol;
+  side: number;
+}
+
+interface UploadBatch {
+  entries: UploadEntry[];
+  /** `null` 表示上传失败；键不存在表示还在进行中。 */
+  results: Map<symbol, string | null>;
+}
+
 async function finishUpload(
   view: EditorView,
-  file: File,
-  id: symbol,
+  entry: UploadEntry,
+  batch: UploadBatch,
   options: ImageUploadOptions,
   max: string
 ): Promise<void> {
+  const { file, id } = entry;
   let url: string | null = null;
   try {
     url = await options.upload(file, file.name);
@@ -245,23 +294,39 @@ async function finishUpload(
     options.onError?.({ code: 'failed', file, size: formatSize(file.size), max });
   }
 
-  const at = placeholderPos(view, id);
-  let tr = view.state.tr;
-  if (at == null || url === null) {
-    view.dispatch(tr.setMeta(uploadKey, { remove: id } satisfies PlaceholderMeta));
+  batch.results.set(id, url);
+  flushBatch(view, batch);
+}
+
+/** 本批上传全部落定后，按文件顺序插入成功的那些。 */
+function flushBatch(view: EditorView, batch: UploadBatch): void {
+  if (batch.results.size < batch.entries.length) return;
+
+  const ids = batch.entries.map((entry) => entry.id);
+  // 所有占位符都从同一个位置开始；任意一个都能定位到那里。
+  const at = ids.map((id) => placeholderPos(view, id)).find((pos) => pos != null) ?? null;
+
+  const nodes: ProseMirrorNode[] = [];
+  batch.entries.forEach((entry) => {
+    const url = batch.results.get(entry.id);
+    if (url == null) return;
+    nodes.push(view.state.schema.nodes.image.create({ src: url, alt: entry.file.name || null }));
+  });
+
+  if (at == null || !nodes.length) {
+    // 文档已经改变（或所有上传都失败了）：直接丢掉占位符。
+    view.dispatch(view.state.tr.setMeta(uploadKey, { remove: ids } satisfies PlaceholderMeta));
     return;
   }
-  const node = view.state.schema.nodes.image.create({ src: url, alt: file.name || null });
-  const siblings = (uploadKey.getState(view.state) as DecorationSet).find(
-    undefined,
-    undefined,
-    (spec) => spec.id !== id
-  );
-  tr = tr.replaceWith(at, at, node);
+
+  const siblings = uploadKey
+    .getState(view.state)!
+    .decorations.find(undefined, undefined, (spec) => !ids.includes(spec.id as symbol));
+  const tr = view.state.tr.replaceWith(at, at, nodes);
   const add = siblings.map((decoration) => ({
     id: decoration.spec.id as symbol,
     pos: tr.mapping.map(decoration.from, 1),
     side: decoration.spec.side as number
   }));
-  view.dispatch(tr.setMeta(uploadKey, { remove: id, add } satisfies PlaceholderMeta));
+  view.dispatch(tr.setMeta(uploadKey, { remove: ids, add } satisfies PlaceholderMeta));
 }

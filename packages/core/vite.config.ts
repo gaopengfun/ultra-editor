@@ -15,6 +15,8 @@ export default defineConfig({
   build: {
     target: 'es2022',
     sourcemap: true,
+    // watch 模式会让 tsc 与 Vite 并行；清空 dist 会删掉它刚写出的声明文件。
+    emptyOutDir: !process.env.ULTRA_WATCH,
     lib: {
       entry: {
         index: fileURLToPath(new URL('./src/index.ts', import.meta.url)),

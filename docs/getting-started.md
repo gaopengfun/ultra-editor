@@ -6,10 +6,11 @@
 > `pnpm install && pnpm dev`。
 
 ```bash
-pnpm add @ultra-editor/vue
+pnpm add @ultra-editor/vue @ultra-editor/core
 ```
 
-`@ultra-editor/core` 会作为依赖自动装上。
+`@ultra-editor/core` 需要显式安装：样式与 provider 子路径（`@ultra-editor/core/styles.css`、
+`@ultra-editor/core/providers/openai`）都从它解析，而 pnpm 默认不会把传递依赖链接到项目根。
 
 要求：Vue `^3.4`，Node `^20.19 || >=22.12`。
 

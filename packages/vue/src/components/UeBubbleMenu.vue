@@ -131,9 +131,20 @@ const onOutside = (event: MouseEvent) => {
   }
 };
 
+// 气泡是 `position: fixed`，锚定在视口坐标上；但滚动编辑器或页面不会产生
+// 事务——没有这段逻辑，它会一直停在选区原先的坐标处。
+const onViewportChange = () => update();
+
 watch(visible, (value) => {
-  if (value) window.addEventListener('mousedown', onOutside, true);
-  else window.removeEventListener('mousedown', onOutside, true);
+  if (value) {
+    window.addEventListener('mousedown', onOutside, true);
+    window.addEventListener('scroll', onViewportChange, true);
+    window.addEventListener('resize', onViewportChange);
+  } else {
+    window.removeEventListener('mousedown', onOutside, true);
+    window.removeEventListener('scroll', onViewportChange, true);
+    window.removeEventListener('resize', onViewportChange);
+  }
 });
 
 // `transaction` alone, not `transaction` + `selectionUpdate`: Tiptap emits the
@@ -150,6 +161,8 @@ onBeforeUnmount(() => {
   props.editor.off('transaction', update);
   props.editor.off('blur', update);
   window.removeEventListener('mousedown', onOutside, true);
+  window.removeEventListener('scroll', onViewportChange, true);
+  window.removeEventListener('resize', onViewportChange);
 });
 </script>
 

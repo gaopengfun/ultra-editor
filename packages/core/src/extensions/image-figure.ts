@@ -21,6 +21,20 @@ const JUSTIFY: Record<string, string> = {
 };
 
 /**
+ * 让编辑态的 node view 与 `content.css` 的对齐方式保持一致。
+ *
+ * 发布后的页面会让左右对齐的 figure 浮动，正文因此能绕排；若编辑态只做块级
+ * 布局，作者看到的排版就会和马上要发布的页面不一样。居中和未知取值仍保持块级。
+ */
+function alignContainer(container: HTMLElement, align: string | null): void {
+  container.style.justifyContent = align ? (JUSTIFY[align] ?? 'flex-start') : '';
+  const floated = align === 'left' || align === 'right';
+  container.style.cssFloat = floated ? align : '';
+  container.style.margin =
+    align === 'left' ? '0 1em 0.6em 0' : align === 'right' ? '0 0 0.6em 1em' : '';
+}
+
+/**
  * Image with alignment, caption and 8-anchor drag resizing.
  *
  * Alignment and caption are not plain attributes: they are folded into a
@@ -165,9 +179,7 @@ export const ImageFigure = Image.extend({
           if (updatedNode.type !== node.type) return false;
           liveNode = updatedNode;
           const container = nodeView.dom as HTMLElement;
-          container.style.justifyContent = updatedNode.attrs.align
-            ? (JUSTIFY[updatedNode.attrs.align] ?? 'flex-start')
-            : '';
+          alignContainer(container, updatedNode.attrs.align as string | null);
           const nextSrc = updatedNode.attrs.src;
           if (
             typeof nextSrc === 'string' &&
@@ -223,9 +235,7 @@ export const ImageFigure = Image.extend({
         destroy();
       };
 
-      container.style.justifyContent = node.attrs.align
-        ? (JUSTIFY[node.attrs.align] ?? 'flex-start')
-        : '';
+      alignContainer(container, node.attrs.align as string | null);
 
       // The resize wrapper lays its children out in a row; letting it wrap and
       // giving the caption a full-width basis drops it onto its own line under

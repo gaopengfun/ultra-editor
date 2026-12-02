@@ -164,6 +164,7 @@ afterEach(() => {
   wrapper.unmount();
   scope.stop();
   editor.destroy();
+  vi.unstubAllGlobals();
 });
 
 describe('closed', () => {
@@ -360,6 +361,54 @@ describe('generating into the document', () => {
     expect(editor.getHTML()).toBe(before);
     expect(panel()).toBeNull();
     expect(editor.isEditable).toBe(true);
+  });
+});
+
+describe('placement', () => {
+  it('re-measures and re-clamps when the panel grows', async () => {
+    let trigger: ResizeObserverCallback | null = null;
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    class FakeResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        trigger = callback;
+      }
+      observe = observe;
+      unobserve = vi.fn();
+      disconnect = disconnect;
+    }
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+
+    setup({ provider: provider(['润色后的正文']) });
+    editor.commands.setTextSelection({ from: 1, to: 3 });
+    controller.start('improve');
+    await settled();
+    await nextTick();
+
+    expect(observe).toHaveBeenCalledWith(panel());
+    trigger!([], {} as ResizeObserver);
+    await nextTick();
+
+    // jsdom 没有布局：面板量出来是 0×0，所以夹取最终只落在锚点自身的边距上。
+    expect(panel()?.style.left).toBe('16px');
+    expect(panel()?.style.top).toBe('16px');
+
+    // resize 回调可能比面板活得更久；下一次测量找不到任何东西。
+    controller.discard();
+    await nextTick();
+    trigger!([], {} as ResizeObserver);
+    await nextTick();
+    expect(panel()).toBeNull();
+  });
+
+  it('does nothing when it closes before the first measurement', async () => {
+    setup({ provider: provider(['润色后的正文']) });
+    editor.commands.setTextSelection({ from: 1, to: 3 });
+    controller.start('improve');
+    controller.discard();
+    await nextTick();
+
+    expect(panel()).toBeNull();
   });
 });
 

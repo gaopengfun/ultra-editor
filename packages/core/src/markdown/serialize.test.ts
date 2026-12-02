@@ -38,6 +38,35 @@ describe('document to markdown', () => {
     expect(toMarkdown('<p><strong>b</strong> <em>i</em> <s>d</s></p>')).toBe('**b** *i* ~~d~~');
     expect(toMarkdown('<p><code>x</code></p>')).toBe('`x`');
     expect(toMarkdown('<p><a href="https://x.com">a</a></p>')).toBe('[a](https://x.com)');
+
+    // 标记可以覆盖末尾字符是空格的文本节点。分隔符不能把它吞进去，
+    // 否则解析器会把标点当成字面字符。
+    expect(toMarkdown('<p>a<strong>b </strong>c</p>')).toBe('a**b** c');
+    expect(toMarkdown('<p>a<em>x </em>b</p>')).toBe('a*x* b');
+    expect(toMarkdown('<p>a<s>d </s>b</p>')).toBe('a~~d~~ b');
+
+    // 标记也可能只覆盖空白；这种标记没有对应的分隔符写法。
+    const element = document.createElement('div');
+    document.body.appendChild(element);
+    const editor = new Editor({
+      element,
+      extensions: createUltraKit(),
+      content: {
+        type: 'doc',
+        content: [
+          {
+            type: 'paragraph',
+            content: [
+              { type: 'text', text: 'a' },
+              { type: 'text', text: ' ', marks: [{ type: 'bold' }] },
+              { type: 'text', text: 'b' }
+            ]
+          }
+        ]
+      }
+    });
+    expect(docToMarkdown(editor.state.doc)).toBe('a b');
+    editor.destroy();
   });
 
   it('keeps the text of a mark markdown cannot express', () => {
@@ -120,6 +149,39 @@ describe('document to markdown', () => {
     expect(toMarkdown('<ul><li><p></p></li><li><p>有字</p></li></ul>')).toBe('-\n- 有字');
   });
 
+  it('round-trips an empty list item, bare marker and all', () => {
+    expect(roundTrip('-\n- 有字')).toBe('-\n- 有字');
+    expect(roundTrip('1. 一\n2.\n3. 三')).toBe('1. 一\n2.\n3. 三');
+  });
+
+  it('round-trips a code block inside a list item without eating its indentation', () => {
+    const markdown = '- 说明\n\n  ```py\n  def f():\n      return 1\n  ```';
+    expect(roundTrip(markdown)).toBe(markdown);
+  });
+
+  it('round-trips hard breaks inside a list item', () => {
+    expect(roundTrip('- a  \n  b  \n  c')).toBe('- a  \n  b  \n  c');
+  });
+
+  it('writes an empty heading so it survives the document trim', () => {
+    // 空标题只写 `## ` 的话，结尾空格会被 trim 掉，再读就成了正文段落。
+    // 解析器把“只有井号”的行认作空标题，所以补一段井号。
+    expect(toMarkdown('<p>a</p><h2></h2>')).toBe('a\n\n## ##');
+    expect(roundTrip('a\n\n## ##')).toBe('a\n\n## ##');
+  });
+
+  it('round-trips a non-1 ordered list start', () => {
+    expect(toMarkdown('<ol start="5"><li><p>五</p></li><li><p>六</p></li></ol>')).toBe(
+      '5. 五\n6. 六'
+    );
+    expect(roundTrip('5. 五\n6. 六')).toBe('5. 五\n6. 六');
+  });
+
+  it('round-trips a nested ordered list that starts above one', () => {
+    // 正是空行让解析器能把子列表和恰好以 "5." 开头的折行句子区分开。
+    expect(roundTrip('- a\n\n  5. b\n  6. c')).toBe('- a\n\n  5. b\n  6. c');
+  });
+
   it('writes lists, nested and ordered', () => {
     expect(toMarkdown('<ul><li><p>a</p></li><li><p>b</p></li></ul>')).toBe('- a\n- b');
     expect(toMarkdown('<ol><li><p>a</p></li><li><p>b</p></li></ol>')).toBe('1. a\n2. b');
@@ -135,6 +197,19 @@ describe('document to markdown', () => {
       '```ts\nconst a = 1;\n```'
     );
     expect(toMarkdown('<pre><code>plain</code></pre>')).toBe('```\nplain\n```');
+  });
+
+  it('keeps blank lines inside a code block', () => {
+    // PEP 8 要求顶层定义之间留两个空行；序列化器不能把它当成块间距折叠掉。
+    const code = 'def a():\n    pass\n\n\ndef b():\n    pass';
+    const markdown = `\`\`\`py\n${code}\n\`\`\``;
+    expect(toMarkdown(`<pre><code class="language-py">${code}</code></pre>`)).toBe(markdown);
+    expect(roundTrip(markdown)).toBe(markdown);
+  });
+
+  it('round-trips a heading whose text ends in a hash', () => {
+    expect(roundTrip('## C#')).toBe('## C#');
+    expect(roundTrip('## closed ##')).toBe('## closed');
   });
 
   it('lengthens the fence when the code contains one', () => {

@@ -26,10 +26,13 @@
 > `pnpm install && pnpm dev`，见 [本地开发](#本地开发)。
 
 ```bash
-pnpm add @ultra-editor/vue
+pnpm add @ultra-editor/vue @ultra-editor/core
 ```
 
-`@ultra-editor/core`（框架无关的扩展与 AI 引擎）会作为依赖一并装上。只写自定义扩展、或要接 React/Svelte，可以只装 core。
+`@ultra-editor/core`（框架无关的扩展与 AI 引擎，以及样式和 provider 子路径）要显式安装：
+pnpm 默认把传递依赖留在被隔离的 `.pnpm` 目录里，不会链接到项目根，文档中的
+`@ultra-editor/core/styles.css`、`/providers/openai` 等裸导入才会解析得到。
+只写自定义扩展、或要接 React/Svelte，可以只装 core。
 
 ## 30 秒上手
 

@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict';
-import { readdir } from 'node:fs/promises';
+import { access, readFile, readdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 
 const require = createRequire(import.meta.url);
 const root = resolve(import.meta.dirname, '..');
+/**
+ * 按使用方的方式解析。`packages/vue` 是工作区里依赖 `@ultra-editor/core` 的包，
+ * 所以裸模块说明符会经过它的 `node_modules` 链接和包的 `exports` 映射——而
+ * 指向 `dist/` 的绝对路径会完全绕过 `exports`。
+ */
+const fromConsumer = createRequire(resolve(root, 'packages/vue/package.json'));
+
+const exists = (path) => access(path);
 
 const entries = [
   {
@@ -28,22 +36,86 @@ const entries = [
   }
 ];
 
+const loaded = new Map();
 for (const entry of entries) {
   const esm = await import(pathToFileURL(resolve(root, entry.esm)).href);
   const cjs = require(resolve(root, entry.cjs));
+  loaded.set(entry.name, { esm, cjs });
 
   assert.ok(esm[entry.exportName], `${entry.name} ESM export is missing`);
   assert.ok(cjs[entry.exportName], `${entry.name} CJS export is missing`);
 }
 
-for (const provider of ['openai', 'anthropic']) {
-  const esmPath = resolve(root, `packages/core/dist/providers/${provider}.js`);
-  const cjsPath = resolve(root, `packages/core/dist/providers/${provider}.cjs`);
-  const esm = await import(pathToFileURL(esmPath).href);
-  const cjs = require(cjsPath);
+// 每个公开子路径都必须通过 `exports` 解析，而不能只是从脚本猜出来的路径加载。
+// 缺失或改名的键会在这里、发布之前就失败。
+for (const specifier of [
+  '@ultra-editor/core',
+  '@ultra-editor/core/lean',
+  '@ultra-editor/core/providers/openai',
+  '@ultra-editor/core/providers/anthropic',
+  '@ultra-editor/core/styles.css',
+  '@ultra-editor/core/content.css',
+  '@ultra-editor/vue'
+]) {
+  await exists(fromConsumer.resolve(specifier));
+}
 
-  assert.ok(Object.keys(esm).length > 0, `${provider} ESM entry is empty`);
-  assert.ok(Object.keys(cjs).length > 0, `${provider} CJS entry is empty`);
+// 每个 `exports` 目标——包括 `types` 条件——都必须存在。
+async function assertExportTargets(packageDir) {
+  const pkg = JSON.parse(await readFile(resolve(root, packageDir, 'package.json'), 'utf8'));
+  const check = async (target) => {
+    if (typeof target === 'string') await exists(resolve(root, packageDir, target));
+  };
+  for (const value of Object.values(pkg.exports)) {
+    if (typeof value === 'string') await check(value);
+    else for (const target of Object.values(value)) await check(target);
+  }
+}
+await assertExportTargets('packages/core');
+await assertExportTargets('packages/vue');
+
+// 样式表以源码形式发布：它自己的 `@import` 依赖图必须完整。
+const stylesDir = resolve(root, 'packages/core/styles');
+const indexCss = await readFile(resolve(stylesDir, 'index.css'), 'utf8');
+for (const match of indexCss.matchAll(/@import\s+['"]([^'"]+)['"]/g)) {
+  await exists(resolve(stylesDir, match[1]));
+}
+
+for (const [provider, exportName] of [
+  ['openai', 'createOpenAIProvider'],
+  ['anthropic', 'createAnthropicProvider']
+]) {
+  const esm = await import(
+    pathToFileURL(resolve(root, `packages/core/dist/providers/${provider}.js`)).href
+  );
+  const cjs = require(resolve(root, `packages/core/dist/providers/${provider}.cjs`));
+
+  assert.equal(typeof esm[exportName], 'function', `${provider} ESM factory is missing`);
+  assert.equal(typeof cjs[exportName], 'function', `${provider} CJS factory is missing`);
+}
+
+// `lean` 入口必须把语法目录留在动态 chunk 里，而且那个 chunk 必须真能运行——
+// 否则缺失或损坏的 chunk 只会在真实应用挂载编辑器时才暴露。
+const coreDist = resolve(root, 'packages/core/dist');
+const coreDistFiles = await readdir(coreDist);
+assert.ok(
+  coreDistFiles.some((file) => /^common-languages-.+\.js$/.test(file)),
+  'ESM grammar chunk is missing'
+);
+assert.ok(
+  coreDistFiles.some((file) => /^common-languages-.+\.cjs$/.test(file)),
+  'CJS grammar chunk is missing'
+);
+
+const leanEsm = loaded.get('core lean').esm;
+const leanCjs = loaded.get('core lean').cjs;
+for (const [name, api] of [
+  ['ESM', leanEsm],
+  ['CJS', leanCjs]
+]) {
+  const lowlight = api.createLowlight();
+  await api.loadCommonLanguages(lowlight);
+  assert.ok(lowlight.listLanguages().length > 0, `${name} grammar chunk registered nothing`);
 }
 
 const vueDist = resolve(root, 'packages/vue/dist');
@@ -59,4 +131,4 @@ const cropperCjsModule = require(resolve(vueDist, cropperCjs));
 assert.ok(cropperEsmModule.default, 'Vue ESM cropper chunk has no default export');
 assert.ok(cropperCjsModule.default, 'Vue CJS cropper chunk has no default export');
 
-console.log('All published ESM, CJS and async chunks loaded successfully.');
+console.log('Published entries, exports, styles and async chunks all resolve and load.');

@@ -47,7 +47,33 @@ const stage = ref<HTMLElement>();
 // let a stale response overwrite the object URL of the current one and leak it.
 let loadToken = 0;
 
+/**
+ * 版本号：ResizeObserver 报告尺寸变化时自增，让 `scale` 重新测量。
+ *
+ * 直接读 `getBoundingClientRect()` 不会建立响应式依赖；窗口或布局改变后，
+ * 预览会停留在旧比例，不再适配 stage。
+ */
+const stageVersion = ref(0);
+let stageObserver: ResizeObserver | null = null;
+
+watch(
+  stage,
+  (element) => {
+    stageObserver?.disconnect();
+    stageObserver = null;
+    if (typeof ResizeObserver !== 'undefined' && element) {
+      stageObserver = new ResizeObserver(() => {
+        stageVersion.value += 1;
+      });
+      stageObserver.observe(element);
+    }
+  },
+  { immediate: true }
+);
+
 const scale = computed(() => {
+  // 读取版本号，把 ResizeObserver 的通知变成 computed 的响应式依赖。
+  void stageVersion.value;
   const el = stage.value;
   if (!el || !natural.value.width) return 1;
   const box = el.getBoundingClientRect();
@@ -236,6 +262,7 @@ watch(
 
 onBeforeUnmount(() => {
   stopDrag?.();
+  stageObserver?.disconnect();
   revoke();
 });
 </script>

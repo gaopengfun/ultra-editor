@@ -75,10 +75,13 @@ describe('createOpenAIProvider', () => {
       baseURL: 'https://proxy.test/v1/',
       model: 'gpt-x'
     });
-    await collect(provider.stream(request, signal()));
+    const controller = new AbortController();
+    await collect(provider.stream(request, controller.signal));
 
     expect(captured?.url).toBe('https://proxy.test/v1/chat/completions');
     expect(captured?.init.method).toBe('POST');
+    // 只有调用方的 signal 真正传到 fetch，停止按钮才名副其实。
+    expect(captured?.init.signal).toBe(controller.signal);
     const headers = captured?.init.headers as Record<string, string>;
     expect(headers.Authorization).toBe('Bearer secret');
     const body = JSON.parse(captured?.init.body as string);

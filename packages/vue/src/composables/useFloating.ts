@@ -41,7 +41,15 @@ export function useFloating(
   visible: Ref<boolean>,
   anchor: Ref<FloatingAnchor>,
   close: () => void,
-  options: { closeOnScroll?: boolean } = {}
+  options: {
+    closeOnScroll?: boolean;
+    /**
+     * 触发这个浮层的元素。它通常位于浮层 DOM 之外（UeColorPanel 还被 Teleport
+     * 到 body），若按「点击外部」处理，同一次真实点击的首个 mousedown 会先关闭
+     * 浮层，紧接着的 click 又把它打开——按钮就永远收不起来。
+     */
+    inside?: () => Element | null;
+  } = {}
 ) {
   const element = ref<HTMLElement>();
   const position = ref({ left: 0, top: 0 });
@@ -68,10 +76,27 @@ export function useFloating(
   };
 
   const onPointerDown = (event: MouseEvent) => {
-    if (element.value && !element.value.contains(event.target as Node) && !inFlyout(event)) close();
+    const target = event.target as Node;
+    const owner = options.inside?.() ?? null;
+    if (
+      element.value &&
+      !element.value.contains(target) &&
+      !inFlyout(event) &&
+      !(owner && owner.contains(target))
+    )
+      close();
   };
   const onKey = (event: KeyboardEvent) => {
     if (event.key === 'Escape' && !inFlyout(event)) close();
+  };
+
+  // `scroll` 不冒泡，但仍会到达 window 上的捕获监听——包括浮层自身可滚动
+  // 主体的滚动。只有页面滚离锚点时，才应该关闭它。
+  const onScroll = (event: Event) => {
+    if (inFlyout(event)) return;
+    const target = event.target;
+    if (target instanceof Node && element.value?.contains(target)) return;
+    close();
   };
 
   let frame = 0;
@@ -82,7 +107,7 @@ export function useFloating(
       window.addEventListener('mousedown', onPointerDown, true);
       window.addEventListener('keydown', onKey, true);
       window.addEventListener('resize', close);
-      if (options.closeOnScroll !== false) window.addEventListener('scroll', close, true);
+      if (options.closeOnScroll !== false) window.addEventListener('scroll', onScroll, true);
     });
   }
 
@@ -91,7 +116,7 @@ export function useFloating(
     window.removeEventListener('mousedown', onPointerDown, true);
     window.removeEventListener('keydown', onKey, true);
     window.removeEventListener('resize', close);
-    window.removeEventListener('scroll', close, true);
+    window.removeEventListener('scroll', onScroll, true);
   }
 
   watch(visible, (open) => {

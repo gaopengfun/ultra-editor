@@ -173,9 +173,21 @@ export function createUltraKitWithLowlight(
   const ai = options.ai;
   const slash = ai?.slash;
   if (slash?.render && slash.enabled !== false) {
+    // 未注册的 feature 背后也没有对应命令，而 Tiptap 的 chain 遇到未知命令会
+    // 抛错而不是跳过。过滤内置目录，让 `features` 仍然是一个完整的开关；
+    // 宿主自己提供 `items` 时，同样由它承担这份责任。
+    const defaultSlashItems =
+      features.table && features.columns && features.codeBlock
+        ? DEFAULT_SLASH_ITEMS
+        : DEFAULT_SLASH_ITEMS.filter((item) => {
+            if (item.key === 'table') return features.table;
+            if (item.key === 'columns') return features.columns;
+            if (item.key === 'codeBlock') return features.codeBlock;
+            return true;
+          });
     extensions.push(
       SlashCommand.configure({
-        items: slash.items ?? DEFAULT_SLASH_ITEMS,
+        items: slash.items ?? defaultSlashItems,
         enabled: slash.enabled ?? true,
         onAI: slash.onAI ?? (() => {}),
         labelOf: slash.labelOf ?? ((item) => t()(item.labelKey)),

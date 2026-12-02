@@ -81,6 +81,31 @@ describe('table cell background', () => {
     expect(html).toContain('background-color: rgb(254, 240, 138); color: rgb(31, 41, 55)');
   });
 
+  it('leaves the text colour to the theme when the fill cannot be measured', () => {
+    editor.commands.setContent(
+      '<table><tbody>' +
+        '<tr><td style="background-color: transparent"><p>透明</p></td></tr>' +
+        '<tr><td style="background-color: yellow"><p>命名色</p></td></tr>' +
+        '<tr><td style="background-color: rgba(0, 0, 0, 0)"><p>零透明度</p></td></tr>' +
+        '</tbody></table>'
+    );
+
+    const html = editor.getHTML();
+    expect(html).toContain('background-color: transparent');
+    expect(html).toContain('background-color: yellow');
+    expect(html).not.toContain('; color:');
+  });
+
+  it('gives an unmeasurable header fill the theme text colour', () => {
+    editor.commands.setContent(
+      '<table><tbody><tr><th style="background-color: transparent"><p>头</p></th></tr></tbody></table>'
+    );
+
+    // 表头默认是白字：透明/命名色这类填充无法派生颜色，必须显式回退到
+    // 主题文字色，否则编辑器里就是白底白字。
+    expect(editor.getHTML()).toContain('background-color: transparent; color: var(--ue-text)');
+  });
+
   it('leaves an unstyled pasted cell uncoloured', () => {
     editor.commands.setContent('<table><tbody><tr><td><p>身</p></td></tr></tbody></table>');
 
