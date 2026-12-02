@@ -275,7 +275,7 @@ describe('block markdown', () => {
   });
 
   it('keeps a hash that belongs to the heading text', () => {
-    // A closing sequence needs whitespace in front of it; `C#` is the title.
+    // 结束序列前面必须有空白；`C#` 里的井号属于标题。
     expect(markdownToHTML('## C#')).toBe('<h2>C#</h2>');
     expect(markdownToHTML('## closed ##')).toBe('<h2>closed</h2>');
     expect(markdownToHTML('# #')).toBe('<h1></h1>');
@@ -301,13 +301,24 @@ describe('block markdown', () => {
     );
   });
 
-  it('treats a fence line whose info contains its own fence character as text', () => {
-    expect(markdownToHTML('~~~a~b\nx')).toBe('<p>~~~a~b\nx</p>');
+  it('rejects only a backtick fence whose info contains a backtick', () => {
+    // CommonMark 只对反引号围栏限制 info：出现 ` 就不是围栏。
+    expect(markdownToHTML('```a`b\nx')).toBe('<p>```a`b\nx</p>');
+    // 波浪号围栏的 info 可以含 ~，仍是代码块。
+    expect(markdownToHTML('~~~a~b\nx')).toBe('<pre><code class="language-a~b">x</code></pre>');
+  });
+
+  it('keeps an indented continuation at the indent level it matches', () => {
+    // 空行后 2 格缩进与外部项的内容列对齐：段落属于外部项，
+    // 不能被最后那个更深的嵌套项吞掉（往返会改变层级）。
+    const html = markdownToHTML('- a\n  1. b\n\n  para');
+    expect(html).toContain('<li>a<p>para</p>');
+    expect(html).not.toContain('<li>b<p>para</p>');
   });
 
   it('scans a long unmatched backtick run in linear time', () => {
-    // The old lazy-fence regex took ~15 seconds here; a regression would trip
-    // the test timeout rather than merely produce the wrong string.
+    // 旧的惰性围栏正则会在这里耗时约 15 秒；一旦回归，会直接触发测试超时，
+    // 而不只是产出错误的字符串。
     const run = '`'.repeat(4000);
     expect(markdownToHTML(`x ${run}`)).toBe(`<p>x ${run}</p>`);
   });

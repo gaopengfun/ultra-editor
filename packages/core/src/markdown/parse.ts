@@ -47,13 +47,12 @@ class Frozen {
 const BACKSLASH_ESCAPE = /\\([\\`*_{}[\]()#+\-.!>~|])/g;
 
 /**
- * Replace code spans in one left-to-right pass.
+ * 从左到右一趟替换所有代码段。
  *
- * The obvious regex — a lazy body bounded by an equal-length backtick run — is
- * cubic on long runs: every candidate fence length backtracks over the rest of
- * the string. A pasted log with a few thousand backticks froze the main thread
- * for tens of seconds. Here runs are paired by length with one moving pointer
- * per length, so the whole scan is linear.
+ * 直觉上的正则——惰性正文由等长反引号串包住——在长串上会退化成三次方：
+ * 每种候选围栏长度都要回头扫描字符串剩余部分。粘进一段带几千个反引号的日志，
+ * 主线程就会卡住几十秒。这里按长度给反引号串配对，每个长度只保留一个移动
+ * 指针，整趟扫描是线性的。
  */
 function replaceCodeSpans(text: string, frozen: Frozen): string {
   const runs: Array<{ start: number; length: number }> = [];
@@ -80,7 +79,7 @@ function replaceCodeSpans(text: string, frozen: Frozen): string {
   let cursor = 0;
   for (let index = 0; index < runs.length; ) {
     const run = runs[index];
-    // A backslash escapes an opening backtick, but not a closing one.
+    // 反斜杠只转义开头的反引号，不转义结尾的反引号。
     if (run.start > 0 && text[run.start - 1] === '\\') {
       index += 1;
       continue;
@@ -99,8 +98,7 @@ function replaceCodeSpans(text: string, frozen: Frozen): string {
 
     const closerRun = runs[closer];
     const body = text.slice(run.start + run.length, closerRun.start);
-    // One space of padding either side is a delimiter, not content — it is what
-    // lets a code span hold a literal backtick.
+    // 两侧各一个空格是分隔符而不是内容——正因如此，代码段里才能放字面反引号。
     const inner =
       body.length > 2 && body.startsWith(' ') && body.endsWith(' ') ? body.slice(1, -1) : body;
     out += text.slice(cursor, run.start) + frozen.add(`<code>${escapeHTML(inner)}</code>`);
@@ -200,21 +198,22 @@ export function inlineToHTML(source: string): string {
 const FENCE = /^\s{0,3}(`{3,}|~{3,})\s*(.*?)\s*$/;
 
 /**
- * A fence line, or null when the info string still contains the fence character.
+ * 判断一行是否为围栏起始行；info 字符串仍含围栏字符时返回 null。
  *
- * CommonMark allows any text after the opening run — `js title="app.js"` is how
- * static-site generators carry attributes — but a backtick inside a backtick
- * fence's info string is not a fence at all.
+ * CommonMark 允许起始串后面跟任意文本——`js title="app.js"` 就是静态站点生成器
+ * 携带属性的写法——但反引号围栏的 info 里再出现反引号，就不再是围栏了。
  */
 function fenceMatch(line: string): RegExpExecArray | null {
   const match = FENCE.exec(line);
-  return match && !match[2].includes(match[1][0]) ? match : null;
+  if (!match) return null;
+  // CommonMark 只禁止反引号围栏的 info 含反引号；波浪号围栏的 info 允许 ~。
+  return match[1][0] === '~' || !match[2].includes('`') ? match : null;
 }
 const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*)$/;
 const HR = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const BLOCKQUOTE = /^ {0,3}> ?(.*)$/;
-// A marker with no content is still an item — serialising an empty list item
-// writes the bare marker, and the round trip has to read it back.
+// 没有内容的标记仍然是一个列表项——序列化空列表项时只写光秃秃的标记，
+// 往返解析必须能把它读回来。
 const BULLET = /^(\s*)([-*+])(?:\s+(.*))?$/;
 const ORDERED = /^(\s*)(\d{1,9})[.)](?:\s+(.*))?$/;
 const TABLE_DIVIDER = /^\s*\|?(\s*:?-+:?\s*\|)+\s*:?-*:?\s*\|?\s*$/;
@@ -270,11 +269,10 @@ function tableCells(line: string): string[] {
 const indentOf = (spaces: string) => Math.floor(spaces.replace(/\t/g, '    ').length / 2);
 
 /**
- * Remove the continuation indent a list marker owns, and nothing more.
+ * 只去掉列表标记占用的续行缩进，不多去一格。
  *
- * A code block inside an item is indented past the marker; trimming the whole
- * line (as this used to) ate the code's own indentation. Trailing whitespace
- * stays too — two spaces before a newline are a hard break.
+ * 列表项里的代码块缩进在标记之后；整行 trim（此前的做法）会吃掉代码自己的
+ * 缩进。末尾空白也保留——换行前的两个空格是硬换行。
  */
 const stripIndent = (line: string, width: number) =>
   line.replace(new RegExp(`^[ \\t]{0,${width}}`), '');
@@ -282,11 +280,27 @@ const stripIndent = (line: string, width: number) =>
 interface ListItem {
   level: number;
   ordered: boolean;
-  /** The marker's ordinal; only matters for an ordered list's first item. */
+  /** 标记的序号；只有有序列表的第一项用得到。 */
   number: number;
-  /** Full indentation of the item's content: ancestor indent + marker width. */
+  /** 该项内容的完整缩进：祖先缩进 + 标记宽度。 */
   indent: number;
   lines: string[];
+}
+
+/**
+ * 缩进匹配的最深项：续行属于内容列不超过它的最近一项。
+ *
+ * 不能无条件取最后一项——最后一项可能是更深的嵌套项，空行后的外层续段落
+ * 会被它吞掉，往返后段落从外层移进内层。
+ */
+function ownerOf(items: ListItem[], line: string): ListItem {
+  const spaces = /^\s*/.exec(line)![0].length;
+  for (let index = items.length - 1; index >= 0; index--) {
+    if (items[index].indent <= spaces) return items[index];
+  }
+  // 扫描循环只把缩进至少 2 格的行送进来，而顶层项的内容列就是 2，循环必然命中。
+  /* v8 ignore next */
+  return items[items.length - 1];
 }
 
 /** Render one run of same-level items, recursing into anything indented deeper. */
@@ -363,9 +377,8 @@ function blocksToHTML(lines: string[], tight = false): string {
     if (heading) {
       flush();
       const level = heading[1].length;
-      // A closing sequence is only a closing sequence when whitespace separates
-      // it from the text; `C#` ends in a hash that belongs to the title. A line
-      // holding nothing but hashes is an empty heading (`# #`).
+      // 只有与正文之间有空白分隔时，结尾的井号串才是结束序列；`C#` 末尾的
+      // 井号属于标题本身。整行只有井号则是空标题（`# #`）。
       const raw = heading[2];
       const text = /^#+[ \t]*$/.test(raw) ? '' : raw.replace(/[ \t]+#+[ \t]*$/, '').trimEnd();
       html.push(`<h${level}>${inlineToHTML(text)}</h${level}>`);
@@ -435,11 +448,9 @@ function blocksToHTML(lines: string[], tight = false): string {
         if (match) {
           const level = indentOf(match[1]);
           const previous = items[items.length - 1];
-          // A marker indented past the item above it opens a nested list, and may
-          // only do so when it could interrupt the paragraph that item is in the
-          // middle of. An ordered marker that does not start at 1 cannot — unless
-          // a blank line has already ended that paragraph, which is how the
-          // serializer writes a nested list whose numbering begins elsewhere.
+          // 缩进超过上一项的标记会开启嵌套列表，但仅当它能打断该项正在书写的
+          // 段落时才行。不以 1 开头的有序标记做不到——除非空行已经结束了那个
+          // 段落；序列化器正是用这种方式写出编号从别处开始的嵌套列表。
           const opensNested = previous !== undefined && level > previous.level;
           const afterBlank = previous?.lines[previous.lines.length - 1] === '';
           if (!opensNested || afterBlank || canInterruptParagraph(lines[index])) {
@@ -457,7 +468,7 @@ function blocksToHTML(lines: string[], tight = false): string {
         }
         // An indented line under an item is a continuation of it.
         if (!isBlank(lines[index]) && /^\s{2,}/.test(lines[index])) {
-          const item = items[items.length - 1];
+          const item = ownerOf(items, lines[index]);
           item.lines.push(stripIndent(lines[index], item.indent));
           index += 1;
           continue;
@@ -467,8 +478,10 @@ function blocksToHTML(lines: string[], tight = false): string {
         // end of the list. Breaking here is what let a second paragraph escape
         // its item and become a top-level block, splitting the list around it
         // and growing a blank line either side on the way back out.
-        if (isBlank(lines[index]) && /^\s{2,}\S/.test(lines[index + 1] ?? '')) {
-          items[items.length - 1].lines.push('');
+        const next = lines[index + 1] ?? '';
+        if (isBlank(lines[index]) && /^\s{2,}\S/.test(next)) {
+          // 空行属于它后面那一行的所有者，而不是最后一个（可能更深的）项。
+          ownerOf(items, next).lines.push('');
           index += 1;
           continue;
         }
