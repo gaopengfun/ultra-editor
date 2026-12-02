@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { Editor } from '@tiptap/vue-3';
-import { TextSelection } from '@tiptap/pm/state';
+import { AllSelection, TextSelection, type Selection } from '@tiptap/pm/state';
 import UeIcon from './UeIcon.vue';
 import { clampToViewport } from '../composables/useFloating';
 import type { AITask, MessageKey, Translator } from '@ultra-editor/core/lean';
@@ -63,15 +63,22 @@ function positionFor(start: Coords, end: Coords, size: { width: number; height: 
   return clampToViewport({ x: (start.left + end.left) / 2 - size.width / 2, y: top }, size, GAP);
 }
 
+/**
+ * 能应用文本格式的选区：普通文本选区，以及 Ctrl+A 产生的 AllSelection（它同样
+ * 覆盖一整段可格式化的连续文本）。NodeSelection（点中图片/分割线）和
+ * CellSelection（表格多选）的 `empty` 同样是 false，但加粗/斜体对它们没有意义。
+ */
+function isFormattingSelection(selection: Selection): selection is TextSelection | AllSelection {
+  return selection instanceof TextSelection || selection instanceof AllSelection;
+}
+
 function update() {
   const { editor } = props;
   const { state, view } = editor;
   const { selection } = state;
 
-  // 只有文本选区才配得上文本格式气泡。NodeSelection（点中图片/分割线）和
-  // CellSelection（表格多选）的 `empty` 同样是 false，但加粗/斜体对它们没有
-  // 意义——不拦这里，右击图片会同时弹出图片菜单和文本气泡。
-  if (!(selection instanceof TextSelection)) {
+  // 不拦这里，右击图片会同时弹出图片菜单和文本气泡，Ctrl+A 则连气泡都不出现。
+  if (!isFormattingSelection(selection)) {
     menuOpen.value = false;
     visible.value = false;
     return;
@@ -135,10 +142,11 @@ watch(menuOpen, (open) => {
 });
 
 function pick(task: AITask) {
-  // `update()` 通常会在选区塌缩的同一次事务里关掉菜单，但宿主也可能绕过它改写
-  // 选区（见 UeBubbleMenu 的竞态测试）。选中内容一旦没了，任务就只能落在光标处，
-  // 那不是用户想改的文本，宁可什么都不做。
-  if (props.editor.state.selection.empty) return;
+  // `update()` 通常会在选区变化时关掉菜单，但 Vue 摘 DOM 要等下一个 tick，这一帧
+  // 里旧菜单项仍可点击。选区一旦塌缩或变成节点/单元格选区，任务就落不到用户想改的
+  // 文本上，宁可什么都不做。
+  const { selection } = props.editor.state;
+  if (!isFormattingSelection(selection) || selection.empty) return;
   menuOpen.value = false;
   visible.value = false;
   emit('ai', task);

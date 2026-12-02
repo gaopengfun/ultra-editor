@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { Editor } from '@tiptap/vue-3';
+import { AllSelection } from '@tiptap/pm/state';
 import { CellSelection } from '@tiptap/pm/tables';
 import { createTranslator, createUltraKit, type AITask } from '@ultra-editor/core';
 import UeBubbleMenu from './UeBubbleMenu.vue';
@@ -163,6 +164,17 @@ describe('visibility', () => {
     await nextTick();
 
     expect(bubble()).toBeNull();
+  });
+
+  // Mod-a 绑定 `selectAll`，产生的是 AllSelection 而不是 TextSelection；它覆盖的
+  // 仍是可格式化的连续文本，气泡必须照常出现。
+  it('全选（AllSelection）仍显示文本格式气泡', async () => {
+    editor.view.dom.focus();
+    editor.commands.selectAll();
+    await nextTick();
+
+    expect(editor.view.state.selection).toBeInstanceOf(AllSelection);
+    expect(bubble()).not.toBeNull();
   });
 
   it('CellSelection 不显示文本格式气泡', async () => {
@@ -469,6 +481,24 @@ describe('AI menu', () => {
 
     // 不 await：让 DOM 留在原地，复现“塌缩后仍能点到旧菜单项”的那一帧。
     editor.commands.setTextSelection({ from: 2, to: 2 });
+    press(menuItems().find((item) => item.textContent?.trim() === '翻译'));
+    await nextTick();
+
+    expect(wrapper.emitted('ai')).toBeUndefined();
+    expect(bubble()).toBeNull();
+  });
+
+  // 同一帧的另一种竞态：选区被换成节点选区（如点中图片）。任务同样不该执行。
+  it('does not run a task once the selection has become a node selection behind the menu', async () => {
+    wrapper.unmount();
+    editor.destroy();
+    mountBubble({ hasAI: true });
+    await select(1, 3);
+
+    press(aiButton());
+    await nextTick();
+
+    editor.commands.setNodeSelection(0);
     press(menuItems().find((item) => item.textContent?.trim() === '翻译'));
     await nextTick();
 
