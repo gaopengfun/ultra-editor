@@ -517,8 +517,11 @@ describe('block markdown', () => {
   it('列表项代码块中的两个空行不截断列表', () => {
     // PEP8 顶层函数之间就是两个空行：它们属于代码块正文，不是列表的分隔。
     const html = markdownToHTML('- 标题\n\n  ```py\n  a\n\n\n  b\n  ```\n');
-    expect(html).toContain('<ul><li>');
+    // 列表只有一个，且代码块整段落在同一个 <li> 里——列表若在 fence 前
+    // 截断，<pre> 会跑到 </li> 外面，仅凭“含 <pre>”是查不出来的。
+    expect(html.match(/<ul>/g)).toHaveLength(1);
     expect(html.match(/<pre>/g)).toHaveLength(1);
+    expect(html).toMatch(/<li>[\s\S]*<pre>[\s\S]*<\/li>/);
     expect(html).toContain('a\n\n\nb');
   });
 
