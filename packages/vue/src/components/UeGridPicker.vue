@@ -26,11 +26,18 @@ const open = ref(false);
 const hovered = ref({ rows: 0, cols: 0 });
 const root = ref<HTMLElement>();
 const anchor = ref({ x: 0, y: 0 });
-const { element, position } = useFloating(open, anchor, () => {
-  open.value = false;
-});
+const { element, position } = useFloating(
+  open,
+  anchor,
+  () => {
+    open.value = false;
+  },
+  // 触发器在浮层 DOM 之外：真实点击的 mousedown 会先到窗口监听，不能把它当成外部点击。
+  // 面板只能由触发器打开，监听器运行时 root 必然已挂载。
+  { inside: () => root.value! }
+);
 
-/** Template refs are typed loosely; only the panel element is meaningful here. */
+/** 模板 ref 的类型很宽松；这里只有面板元素是有意义的。 */
 const setPanel = (value: Element | ComponentPublicInstance | null) => {
   element.value = value instanceof HTMLElement ? value : undefined;
 };
@@ -40,7 +47,7 @@ const isOn = (row: number, col: number) => row <= hovered.value.rows && col <= h
 function toggle() {
   if (props.disabled) return;
   if (!open.value) {
-    // The trigger lives inside `root`, so it exists whenever this can run.
+    // 触发器位于 `root` 内部，所以这段代码能执行时它必然存在。
     const rect = root.value!.getBoundingClientRect();
     anchor.value = { x: rect.left, y: rect.bottom + 6 };
   }

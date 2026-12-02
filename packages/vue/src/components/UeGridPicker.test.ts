@@ -3,7 +3,7 @@ import { nextTick } from 'vue';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import UeGridPicker from './UeGridPicker.vue';
 
-/** The outside-click binding is one animation frame late on purpose. */
+/** 外部点击监听故意延后一个动画帧绑定。 */
 async function settle() {
   await nextTick();
   await nextTick();
@@ -53,6 +53,23 @@ describe('UeGridPicker', () => {
     render();
     await trigger().trigger('click');
     await trigger().trigger('click');
+
+    expect(panel().exists()).toBe(false);
+    expect(trigger().classes()).not.toContain('is-active');
+  });
+
+  it('closes on a real second click, where mousedown reaches the window first', async () => {
+    render();
+    await trigger().trigger('click');
+    await settle();
+
+    // 真实点击是 mousedown → mouseup → click。窗口监听此时已绑定，
+    // 会先看到 mousedown；它不能把触发器当成「点击外部」。
+    trigger().element.dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+    );
+    trigger().element.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await wrapper.vm.$nextTick();
 
     expect(panel().exists()).toBe(false);
     expect(trigger().classes()).not.toContain('is-active');

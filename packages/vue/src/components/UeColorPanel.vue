@@ -50,6 +50,8 @@ const props = defineProps<{
   label: string;
   clearLabel: string;
   t: Translator;
+  /** 触发面板的元素；面板被 Teleport 到 body，它自然落在面板 DOM 之外。 */
+  trigger?: HTMLElement | null;
 }>();
 
 const emit = defineEmits<{
@@ -59,8 +61,11 @@ const emit = defineEmits<{
 }>();
 
 const anchor = computed(() => ({ x: props.x, y: props.y }));
-const { element, position, place } = useFloating(toRef(props, 'visible'), anchor, () =>
-  emit('close')
+const { element, position, place } = useFloating(
+  toRef(props, 'visible'),
+  anchor,
+  () => emit('close'),
+  { inside: () => props.trigger ?? null }
 );
 
 function pick(color: string) {

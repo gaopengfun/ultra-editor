@@ -574,8 +574,8 @@ describe('markdown source mode', () => {
 
     await wrapper.setProps({ editable: false });
 
-    // Leaving the textarea (and its only exit button) on screen would both
-    // bypass read-only and trap the author, so the switch applies and exits.
+    // 把 textarea（以及它唯一的退出按钮）留在屏幕上，既会绕过只读，
+    // 又会把作者困住，所以切换时应先应用内容再退出。
     expect(textarea().exists()).toBe(false);
     expect(wrapper.find('.ue-editor').isVisible()).toBe(true);
     expect(editor.getHTML()).toBe('<h1>只读前写的</h1><p></p>');
@@ -813,6 +813,25 @@ describe('link', () => {
     expect(document.body.querySelector('.ue-field__error')?.textContent).toBe('不支持的链接地址');
     expect(document.body.querySelector('.ue-dialog')).not.toBeNull();
     expect(editor.getHTML()).not.toContain('javascript:');
+  });
+
+  it('accepts the relative and mailto links the document itself allows', async () => {
+    await mountEditor();
+    editor.commands.setTextSelection({ from: 1, to: 3 });
+
+    await toolbarButton('链接').trigger('click');
+    await nextTick();
+    await typeLink('/article/123');
+    dialogButton('确定')?.click();
+    await flush();
+    expect(editor.getHTML()).toContain('href="/article/123"');
+
+    await toolbarButton('链接').trigger('click');
+    await nextTick();
+    await typeLink('mailto:a@b.com');
+    dialogButton('确定')?.click();
+    await flush();
+    expect(editor.getHTML()).toContain('href="mailto:a@b.com"');
   });
 
   it('unlinks when the author clears the URL', async () => {

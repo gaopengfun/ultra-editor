@@ -58,6 +58,7 @@ function toggle() {
       :label="props.title"
       :clear-label="props.clearLabel"
       :t="props.t"
+      :trigger="trigger"
       @update:model-value="emit('update:modelValue', $event)"
       @clear="emit('clear')"
       @close="open = false"

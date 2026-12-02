@@ -422,9 +422,8 @@ watch(
 watch(
   () => props.editable,
   (value) => {
-    // Source mode has no usable exit once the toolbar disappears, and its
-    // textarea would still accept input. Apply what the author wrote and return
-    // to the document before the editor goes read-only.
+    // 工具栏一消失，源码模式就没有可用的退出入口，而它的 textarea 仍会接受
+    // 输入。在编辑器转入只读之前，先应用作者写下的内容并回到文档视图。
     if (!value && sourceMode.value) toggleSourceMode();
     editor.value?.setEditable(value);
   }
@@ -538,10 +537,7 @@ async function setLink() {
     label: t.value('link.label'),
     placeholder: t.value('link.placeholder'),
     value: previous,
-    validate: (input) =>
-      !input || (/^https?:\/\//i.test(input) && isSafeLinkUrl(input))
-        ? null
-        : t.value('link.invalid')
+    validate: (input) => (!input || isSafeLinkUrl(input) ? null : t.value('link.invalid'))
   });
 
   if (value === null) return;

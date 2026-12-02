@@ -71,6 +71,20 @@ describe('UeColorPicker', () => {
     expect(trigger().attributes('aria-expanded')).toBe('false');
   });
 
+  it('closes on a real second click, where mousedown reaches the window first', async () => {
+    render();
+    await openPanel();
+
+    trigger().element.dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+    );
+    trigger().element.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await wrapper.vm.$nextTick();
+
+    expect(panel()).toBeNull();
+    expect(trigger().attributes('aria-expanded')).toBe('false');
+  });
+
   it('anchors the panel just below the trigger', async () => {
     const rect = { left: 120, bottom: 48 } as DOMRect;
     const spy = vi
