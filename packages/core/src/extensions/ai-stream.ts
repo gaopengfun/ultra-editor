@@ -1,5 +1,5 @@
 import { Extension } from '@tiptap/core';
-import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
+import type { Attrs, Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 
@@ -7,11 +7,15 @@ export interface AIStreamRange {
   from: number;
   to: number;
   /**
-   * The region swallowed an empty block to start (the `/write` case). Accept has
-   * to put that block back before replaying the text, or undo lands the author in
-   * a document that has quietly lost the paragraph they were standing in.
+   * 区域是否吞掉了一个空块（`/write` 场景）：接受/丢弃时要把它放回去，
+   * 否则撤销会落在一份悄悄丢了段落（或标题、代码块）的文档上。
    */
   consumedEmptyBlock?: boolean;
+  /**
+   * 被吞掉空块的快照。撤销时按原类型重建空标题、空代码块；没有快照的旧范围
+   * 退化为空段落。仅当 `consumedEmptyBlock` 为 true 时存在。
+   */
+  originalBlock?: { type: string; attrs: Attrs };
 }
 
 interface StreamMeta {
@@ -81,7 +85,13 @@ const silent = (tr: Transaction) =>
  * or the empty block the region swallowed on the way in.
  */
 function undoTarget(state: EditorState, range: AIStreamRange): ProseMirrorNode[] {
-  return range.consumedEmptyBlock ? [state.schema.nodes.paragraph.create()] : [];
+  if (!range.consumedEmptyBlock) return [];
+  const block = range.originalBlock;
+  // 新范围一定带快照；旧范围（升级前创建）没有，退回空段落。
+  /* v8 ignore next -- 同一编辑会话内产生的范围必然带快照 */
+  if (!block) return [state.schema.nodes.paragraph.create()];
+  // 快照来自同一个 schema（范围只存在于本次编辑会话），类型必然存在。
+  return [state.schema.nodes[block.type].create(block.attrs)];
 }
 
 /**
@@ -113,7 +123,12 @@ function blockTarget(state: EditorState): AIStreamRange {
   const end = $pos.after(depth);
 
   return block.content.size === 0
-    ? { from: start, to: end, consumedEmptyBlock: true }
+    ? {
+        from: start,
+        to: end,
+        consumedEmptyBlock: true,
+        originalBlock: { type: block.type.name, attrs: block.attrs }
+      }
     : { from: end, to: end };
 }
 
@@ -158,7 +173,12 @@ export const AIStream = Extension.create({
             // right and the arithmetic is not.
             const to = tr.mapping.map(range.to, 1);
             tr.setMeta(aiStreamKey, {
-              set: { from: range.from, to, consumedEmptyBlock: range.consumedEmptyBlock }
+              set: {
+                from: range.from,
+                to,
+                consumedEmptyBlock: range.consumedEmptyBlock,
+                originalBlock: range.originalBlock
+              }
             } satisfies StreamMeta);
           }
           return true;
@@ -230,7 +250,8 @@ export const AIStream = Extension.create({
               // Carry the flag through the mapping: any foreign transaction (a
               // click's selection change is enough) lands here, and dropping it
               // would make accept/discard forget to restore the swallowed block.
-              consumedEmptyBlock: current.consumedEmptyBlock
+              consumedEmptyBlock: current.consumedEmptyBlock,
+              originalBlock: current.originalBlock
             };
           }
         },

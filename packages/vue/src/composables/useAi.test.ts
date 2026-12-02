@@ -327,6 +327,41 @@ describe('useAi — writing into the document', () => {
     expect(html()).toBe('<p>正文</p><p>第二次</p>');
   });
 
+  it('switches from one transform to another without touching the document', () => {
+    const first = stepProvider();
+    const { ai, state, select, html } = harness('<p>第一段落</p>', first.provider);
+
+    select(1, 5);
+    ai.start('improve');
+    const before = html();
+
+    // transform → transform：没有写进文档的生成区域要丢弃。
+    ai.start('translate');
+    expect(state.phase).toBe('prompt');
+    expect(html()).toBe(before);
+  });
+
+  it('starts a second insert run at the new cursor instead of the old streaming region', async () => {
+    const first = stepProvider();
+    const { ai, provider, select, html } = harness('<p>第一段</p><p>第二段</p>', first.provider);
+
+    select(2);
+    ai.start('continue');
+    await first.emit('第一次');
+    expect(html()).toBe('<p>第一段</p><p>第一次</p><p>第二段</p>');
+
+    // 作者换了位置再生成：旧结果必须先丢弃，新内容写在当前选区。
+    select(12);
+    const second = stepProvider();
+    provider.value = second.provider;
+    ai.start('continue');
+    await second.emit('第二次');
+    await second.end();
+    ai.accept();
+
+    expect(html()).toBe('<p>第一段</p><p>第二段</p><p>第二次</p>');
+  });
+
   it('aborts the running generation when a second one starts, rather than orphaning it', async () => {
     const first = stepProvider();
     const { ai, provider } = harness('<p>正文</p>', first.provider);

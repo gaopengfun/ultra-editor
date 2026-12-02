@@ -492,6 +492,48 @@ describe('GhostText failures', () => {
     expect(editor.getHTML()).toBe(CONTENT);
   });
 
+  it('clears a partially streamed suggestion when the provider then fails', async () => {
+    // 先吐出一段再抛错：已显示的灰字必须消失，否则 Tab 会把碎片插进正文。
+    const provider: AIProvider = {
+      async *stream() {
+        yield '半截';
+        throw new Error('boom');
+      }
+    };
+    editor = makeEditor(provider);
+
+    editor.commands.setTextSelection(endOf(editor));
+    await settle();
+
+    expect(ghostSuggestion(editor.state)).toBeNull();
+    expect(ghostEl(editor)).toBeNull();
+    expect(press(editor, 'Tab')).toBe(false);
+    expect(editor.getHTML()).toBe(CONTENT);
+  });
+
+  it('stays quiet when a failure lands after the editor is destroyed', async () => {
+    let reject: ((error: Error) => void) | undefined;
+    const provider: AIProvider = {
+      // eslint-disable-next-line require-yield
+      async *stream() {
+        await new Promise<void>((_resolve, fail) => {
+          reject = fail;
+        });
+      }
+    };
+    editor = makeEditor(provider);
+
+    editor.commands.setTextSelection(endOf(editor));
+    // 请求已经发出，但还没有任何结果。
+    await vi.advanceTimersByTimeAsync(DELAY);
+    editor.destroy();
+    reject?.(new Error('boom'));
+    await settle();
+
+    // 唯一要求：向已销毁的 view dispatch 不能变成未处理的 rejection。
+    expect(reject).toBeDefined();
+  });
+
   it('treats a provider abort as an outcome rather than a failure', async () => {
     const { provider, stream } = failing(new AIAbortError());
     editor = makeEditor(provider);

@@ -349,7 +349,9 @@ export function useAi(
     if (state.open) {
       abandon();
       watchEdits(false);
-      if (state.mode === 'insert' && nextMode !== 'insert') {
+      // 未结束的 insert 生成一律先丢弃：旧区域还在时 aiStreamStart 会返回
+      // false（返回值无人检查），新内容就会继续写进上一次的区域，而不是当前选区。
+      if (state.mode === 'insert') {
         instance.commands.aiStreamDiscard();
         lockEditor(false);
       }
