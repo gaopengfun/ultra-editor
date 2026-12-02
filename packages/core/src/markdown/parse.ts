@@ -362,6 +362,18 @@ const indentOf = (spaces: string) => Math.floor(spaces.replace(/\t/g, '    ').le
 const stripIndent = (line: string, width: number) =>
   line.replace(new RegExp(`^[ \\t]{0,${width}}`), '');
 
+/**
+ * 列表项内容的一块，按源码顺序保存。
+ *
+ * 续行/空行段落与嵌套列表在源码里可能交错（`- a\n  1. b\n\n  para`），只有
+ * 记住块的出现顺序，渲染时才能把列表之后的段落放回列表后面，而不是统一把
+ * 嵌套列表追加到末尾。
+ */
+type ListBlock =
+  | { kind: 'lines'; lines: string[] }
+  /** 嵌套列表的第一项在扁平 `items` 数组中的下标。 */
+  | { kind: 'list'; from: number };
+
 interface ListItem {
   level: number;
   ordered: boolean;
@@ -369,7 +381,7 @@ interface ListItem {
   number: number;
   /** 该项内容的完整缩进：祖先缩进 + 标记宽度。 */
   indent: number;
-  lines: string[];
+  blocks: ListBlock[];
 }
 
 /**
@@ -395,14 +407,21 @@ function renderList(items: ListItem[], from: number): { html: string; next: numb
   let index = from;
 
   while (index < items.length && items[index].level === level && items[index].ordered === ordered) {
-    let body = blocksToHTML(items[index].lines, true);
-    index += 1;
-    if (index < items.length && items[index].level > level) {
-      const nested = renderList(items, index);
+    const item = items[index];
+    let body = '';
+    let consumed = index;
+    item.blocks.forEach((block, position) => {
+      if (block.kind === 'lines') {
+        // 只有首块是紧凑的：`<li>` 直接以文本开头，后续段落仍要包 `<p>`。
+        body += blocksToHTML(block.lines, position === 0);
+        return;
+      }
+      const nested = renderList(items, block.from);
       body += nested.html;
-      index = nested.next;
-    }
+      consumed = nested.next - 1;
+    });
     parts.push(`<li>${body}</li>`);
+    index = consumed + 1;
   }
 
   const tag = ordered ? 'ol' : 'ul';
@@ -526,7 +545,16 @@ function blocksToHTML(lines: string[], tight = false): string {
     ) {
       flush();
       const items: ListItem[] = [];
+      // 正在写入的续行目标。空行后的缩进段落可能回到外层项，此时它不等于最后
+      // 一项（非空行惰性续行才无条件归最后一项）。
+      let activeIndent = 0;
+      let activeLines: string[] = [];
+      // 上一项的段落是否已经结束（列表内部吞掉的空行，或空标记项）。段落结束
+      // 后，不以 1 开头的有序标记才能开始一个嵌套列表。
+      let trailingBlank = false;
       while (index < lines.length) {
+        const afterBlank = trailingBlank;
+        trailingBlank = false;
         const bullet = BULLET.exec(lines[index]);
         const ordered = bullet ? null : ORDERED.exec(lines[index]);
         const match = bullet ?? ordered;
@@ -537,24 +565,35 @@ function blocksToHTML(lines: string[], tight = false): string {
           // 段落时才行。不以 1 开头的有序标记做不到——除非空行已经结束了那个
           // 段落；序列化器正是用这种方式写出编号从别处开始的嵌套列表。
           const opensNested = previous !== undefined && level > previous.level;
-          const afterBlank = previous?.lines[previous.lines.length - 1] === '';
           if (!opensNested || afterBlank || canInterruptParagraph(lines[index])) {
             const numberText = ordered?.[2] ?? '1';
+            const indent = match[1].length + (ordered ? numberText.length + 2 : 2);
+            const contentLines: string[] = [match[3] ?? ''];
             items.push({
               level,
               ordered: !bullet,
               number: Number(numberText),
-              indent: match[1].length + (ordered ? numberText.length + 2 : 2),
-              lines: [match[3] ?? '']
+              indent,
+              blocks: [{ kind: 'lines', lines: contentLines }]
             });
+            if (previous && opensNested) {
+              // 嵌套列表作为父项块序列中的一块，渲染时落在它前面的内容之后。
+              previous.blocks.push({ kind: 'list', from: items.length - 1 });
+            }
+            activeIndent = indent;
+            activeLines = contentLines;
+            // 空标记项没有正在书写的段落：紧跟其后的缩进标记可以直接开始嵌套
+            // 列表，哪怕它不是以 1 开头的有序标记。
+            trailingBlank = contentLines[0] === '';
             index += 1;
             continue;
           }
         }
         // An indented line under an item is a continuation of it.
+        // 非空行续行是惰性续行：CommonMark 不看缩进，它属于最内层项（当前正在
+        // 写的那一项）。按缩进挂靠会把 `- a\n  - b\n  hello` 的 hello 赶到外层。
         if (!isBlank(lines[index]) && /^\s{2,}/.test(lines[index])) {
-          const item = ownerOf(items, lines[index]);
-          item.lines.push(stripIndent(lines[index], item.indent));
+          activeLines.push(stripIndent(lines[index], activeIndent));
           index += 1;
           continue;
         }
@@ -566,7 +605,20 @@ function blocksToHTML(lines: string[], tight = false): string {
         const next = lines[index + 1] ?? '';
         if (isBlank(lines[index]) && /^\s{2,}\S/.test(next)) {
           // 空行属于它后面那一行的所有者，而不是最后一个（可能更深的）项。
-          ownerOf(items, next).lines.push('');
+          const owner = ownerOf(items, next);
+          const tail = owner.blocks[owner.blocks.length - 1];
+          let blockLines: string[];
+          if (tail.kind === 'lines') {
+            blockLines = tail.lines;
+          } else {
+            // 嵌套列表之后的段落另起一块，渲染时才会排在子列表后面。
+            blockLines = [];
+            owner.blocks.push({ kind: 'lines', lines: blockLines });
+          }
+          blockLines.push('');
+          activeIndent = owner.indent;
+          activeLines = blockLines;
+          trailingBlank = true;
           index += 1;
           continue;
         }

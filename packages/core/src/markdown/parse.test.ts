@@ -333,8 +333,20 @@ describe('block markdown', () => {
     // 空行后 2 格缩进与外部项的内容列对齐：段落属于外部项，
     // 不能被最后那个更深的嵌套项吞掉（往返会改变层级）。
     const html = markdownToHTML('- a\n  1. b\n\n  para');
-    expect(html).toContain('<li>a<p>para</p>');
+    expect(html).toContain('<li>a<ol><li>b</li></ol><p>para</p>');
     expect(html).not.toContain('<li>b<p>para</p>');
+  });
+
+  it('嵌套列表之后的段落保持在子列表之后', () => {
+    expect(markdownToHTML('- a\n  1. b\n\n  para')).toBe(
+      '<ul><li>a<ol><li>b</li></ol><p>para</p></li></ul>'
+    );
+  });
+
+  it('非空行惰性续行归最内层项', () => {
+    expect(markdownToHTML('- a\n  - b\n  hello')).toBe(
+      '<ul><li>a<ul><li>b\nhello</li></ul></li></ul>'
+    );
   });
 
   it('scans unmatched emphasis delimiters in linear time', () => {
