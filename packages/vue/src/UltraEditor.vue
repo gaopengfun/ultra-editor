@@ -142,8 +142,30 @@ onMounted(async () => {
 const sourceMode = ref(false);
 const source = ref('');
 const sourceInput = ref<HTMLTextAreaElement>();
+// 只有作者亲手在 textarea 里改过，源码才允许反向写回文档。宿主改 modelValue
+// 或调 setContent/clear 时两边会被一起同步，这里保持 false——否则退出源码模式
+// 时会拿一份陈旧（或同文档等价）的 textarea 内容覆盖宿主刚写入的文档。
+const sourceDirty = ref(false);
+
+/**
+ * 外部写入落进隐藏的文档后，把源码视图拉到同一份真相，并清掉 dirty。
+ *
+ * textarea 是作者在源码模式下的权威输入，但它不是*唯一*的写入来源：宿主还会
+ * 通过 modelValue、setContent、clear 改文档。两种情况必须同时更新，否则屏幕上
+ * 的源码和文档各说各话，退出时旧 textarea 会静默盖掉宿主的写入。
+ */
+function syncSource() {
+  if (!sourceMode.value) return;
+  const instance = editor.value;
+  /* v8 ignore next -- 外部写入只会在编辑器挂载后发生 */
+  if (!instance) return;
+  source.value = docToMarkdown(instance.state.doc);
+  sourceDirty.value = false;
+}
 
 function applySource() {
+  // 没有作者编辑时源码视图只是文档的投影，写回去只会产生一笔空事务。
+  if (!sourceDirty.value) return;
   const instance = editor.value;
   /* v8 ignore next */
   if (!instance) return;
@@ -154,8 +176,12 @@ function applySource() {
   // — and a write is a document change, which is enough for the trailing-node
   // plugin to append a paragraph nobody typed to anything ending in a list,
   // quote, table or code block.
-  if (docToMarkdown(instance.state.doc) === source.value) return;
+  if (docToMarkdown(instance.state.doc) === source.value) {
+    sourceDirty.value = false;
+    return;
+  }
   instance.commands.setContent(markdownToHTML(source.value));
+  sourceDirty.value = false;
 }
 
 function toggleSourceMode() {
@@ -177,6 +203,8 @@ function toggleSourceMode() {
   // out before the textarea takes over as the thing being edited.
   flushEmit();
   source.value = docToMarkdown(instance.state.doc);
+  // 刚进入源码模式：屏幕上这份文本是文档的投影，还不是作者的编辑。
+  sourceDirty.value = false;
   sourceMode.value = true;
   void nextTick(() => sourceInput.value?.focus());
 }
@@ -188,6 +216,7 @@ let sourceTimer: ReturnType<typeof setTimeout> | undefined;
 const SOURCE_APPLY_DELAY = 300;
 
 function onSourceInput() {
+  sourceDirty.value = true;
   clearTimeout(sourceTimer);
   sourceTimer = setTimeout(applySource, props.debounce || SOURCE_APPLY_DELAY);
 }
@@ -423,6 +452,8 @@ watch(
     // `emitUpdate: false` stops the round trip; preserving the selection keeps the
     // caret where the author left it when a parent re-hydrates the model.
     instance.commands.setContent(value || '', { emitUpdate: false });
+    // 源码模式下隐藏的文档和屏幕上的 textarea 必须一起动，退出时才不会互相覆盖。
+    syncSource();
   }
 );
 
@@ -865,14 +896,22 @@ defineExpose({
   setMarkdown: (markdown: string) => {
     if (sourceMode.value) {
       source.value = markdown;
+      // 宿主塞进来的是新内容，按一次编辑处理，交给下面的 applySource 应用。
+      sourceDirty.value = true;
       applySource();
       return;
     }
     editor.value?.commands.setContent(markdownToHTML(markdown));
   },
-  setContent: (html: string) => editor.value?.commands.setContent(html || ''),
+  setContent: (html: string) => {
+    editor.value?.commands.setContent(html || '');
+    syncSource();
+  },
   focus: () => editor.value?.commands.focus(),
-  clear: () => editor.value?.commands.clearContent(true),
+  clear: () => {
+    editor.value?.commands.clearContent(true);
+    syncSource();
+  },
   runAI: (task: AITask) => ai.start(task)
 });
 </script>

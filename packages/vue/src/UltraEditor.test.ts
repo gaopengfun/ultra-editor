@@ -632,6 +632,78 @@ describe('markdown source mode', () => {
     expect(editor.getHTML()).toBe('<h1>从外面塞进来</h1><p></p>');
   });
 
+  it('源码模式下宿主改写 modelValue，退出后内容不丢失', async () => {
+    await mountEditor({ modelValue: '<p>旧内容</p>' });
+    await sourceToggle().trigger('click');
+
+    await wrapper.setProps({ modelValue: '<p>宿主新内容</p>' });
+
+    // 文档和屏幕上的 textarea 必须是同一份真相，否则退出时旧 textarea 会盖掉宿主的写入。
+    expect(textarea().element.value).toBe('宿主新内容');
+    expect(api().getMarkdown()).toBe('宿主新内容');
+
+    await exitButton().trigger('click');
+
+    expect(editor.getHTML()).toBe('<p>宿主新内容</p>');
+    expect(api().getHTML()).toContain('宿主新内容');
+    expect(api().getMarkdown()).toBe('宿主新内容');
+  });
+
+  it('源码模式下 setContent 同步 textarea，退出后不覆盖', async () => {
+    await mountEditor({ modelValue: '<p>正文</p>' });
+    await sourceToggle().trigger('click');
+
+    api().setContent('<h2>宿主替换</h2>');
+    await nextTick();
+
+    expect(textarea().element.value).toBe('## 宿主替换');
+    // 尾部空段落是 trailing-node 插件补的，序列化回 Markdown 时为空白。
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual(['<h2>宿主替换</h2><p></p>']);
+
+    await exitButton().trigger('click');
+
+    expect(editor.getHTML()).toBe('<h2>宿主替换</h2><p></p>');
+  });
+
+  it('源码模式下 clear 同步清空 textarea，退出后不恢复旧内容', async () => {
+    await mountEditor({ modelValue: '<p>正文</p>' });
+    await sourceToggle().trigger('click');
+
+    api().clear();
+    await nextTick();
+
+    expect(textarea().element.value).toBe('');
+
+    await exitButton().trigger('click');
+
+    expect(editor.getHTML()).toBe('<p></p>');
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual(['<p></p>']);
+  });
+
+  it('外部写入之后作者再编辑，以作者的版本为准', async () => {
+    await mountEditor({ modelValue: '<p>旧内容</p>' });
+    await sourceToggle().trigger('click');
+
+    await wrapper.setProps({ modelValue: '<p>宿主新内容</p>' });
+    await textarea().setValue('# 作者改的');
+    await exitButton().trigger('click');
+
+    expect(editor.getHTML()).toBe('<h1>作者改的</h1><p></p>');
+  });
+
+  it('作者把 textarea 改回原样时不写文档', async () => {
+    await mountEditor({ modelValue: '<ul><li><p>一</p></li></ul><p>正文</p>' });
+    const before = editor.getHTML();
+    await sourceToggle().trigger('click');
+
+    // 输入事件会置 dirty，但内容仍是文档自己的 Markdown，退出时不该产生事务。
+    await textarea().setValue(textarea().element.value);
+    await exitButton().trigger('click');
+
+    expect(editor.getHTML()).toBe(before);
+    expect(editor.can().undo()).toBe(false);
+  });
+
   it('converts pasted markdown in the document', async () => {
     await mountEditor({ modelValue: '<p></p>' });
 
