@@ -1,6 +1,7 @@
 import { Extension } from '@tiptap/core';
 import type { Attrs, Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';
+import { ReplaceStep } from '@tiptap/pm/transform';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 
 export interface AIStreamRange {
@@ -133,6 +134,19 @@ function blockTarget(state: EditorState): AIStreamRange {
 }
 
 /**
+ * 事务是否整篇替换了文档：setContent / setMarkdown / clear / modelValue 同步
+ * 和源码模式切换都走这条路径。区间被 mapping 扩成全文后就失去意义——后续
+ * chunk 会覆盖宿主刚写入的内容，accept/discard 也会改掉新文档。识别出整篇
+ * 替换直接作废区间，比事后修正可靠。
+ */
+function replacesWholeDoc(tr: Transaction, oldDoc: ProseMirrorNode): boolean {
+  return tr.steps.some((step) => {
+    if (!(step instanceof ReplaceStep)) return false;
+    return step.from === 0 && step.to === oldDoc.content.size;
+  });
+}
+
+/**
  * The document side of AI generation: a region that the model streams into,
  * visibly marked, which the user can then keep or throw away.
  *
@@ -244,6 +258,8 @@ export const AIStream = Extension.create({
             if (meta?.clear) return null;
             if (meta?.set) return meta.set;
             if (!current) return null;
+            // 宿主整篇换文档时区间同步作废，命令层看到 null 就不会再写文档。
+            if (replacesWholeDoc(tr, tr.before)) return null;
             return {
               from: tr.mapping.map(current.from, -1),
               to: tr.mapping.map(current.to, 1),

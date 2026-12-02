@@ -163,6 +163,39 @@ describe('AIStream', () => {
     expect(isAIStreaming(editor.state)).toBe(false);
   });
 
+  it('整文档替换后丢弃区间，后续 chunk 不再覆盖宿主内容', () => {
+    editor.commands.setContent('<p>宿主正文</p>');
+    editor.commands.aiStreamStart();
+    editor.commands.aiStreamSet('第一段');
+    editor.commands.setContent('<p>宿主新文档</p>');
+    expect(editor.commands.aiStreamSet('第二段')).toBe(false);
+    expect(editor.getHTML()).toBe('<p>宿主新文档</p>');
+    expect(editor.commands.aiStreamDiscard()).toBe(false);
+    expect(editor.getHTML()).toBe('<p>宿主新文档</p>');
+  });
+
+  it('局部编辑不会误伤流式区间', () => {
+    editor.commands.setContent('<p>宿主正文</p>');
+    editor.commands.aiStreamStart();
+    editor.commands.aiStreamSet('第一段');
+    // 只动文档开头的一个字符：ReplaceStep 的 from 不是 0，区间要照常保留。
+    editor.commands.insertContentAt(1, '插');
+
+    expect(isAIStreaming(editor.state)).toBe(true);
+    expect(editor.commands.aiStreamSet('第二段')).toBe(true);
+  });
+
+  it('只改标记的事务不会误伤流式区间', () => {
+    editor.commands.setContent('<p>宿主正文</p>');
+    editor.commands.aiStreamStart();
+    editor.commands.aiStreamSet('第一段');
+    // 加粗产生的是 AddMarkStep，不是 ReplaceStep，同样不能让区间失效。
+    editor.commands.setTextSelection({ from: 1, to: 3 });
+    editor.commands.toggleBold();
+
+    expect(isAIStreaming(editor.state)).toBe(true);
+  });
+
   it('refuses to set, accept or discard when nothing is streaming', () => {
     expect(editor.commands.aiStreamSet('文本')).toBe(false);
     expect(editor.commands.aiStreamAccept()).toBe(false);
