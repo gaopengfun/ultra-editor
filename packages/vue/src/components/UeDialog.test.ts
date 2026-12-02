@@ -145,6 +145,35 @@ describe('UeDialog', () => {
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false]);
   });
 
+  // 两层对话框叠放时，焦点陷阱归栈顶：下层若也响应 Tab，焦点就会被拉回它的
+  // 面板，用户在顶层输入框里按 Tab 永远走不出去。
+  it('只让栈顶对话框处理 Tab，下层不抢焦点', async () => {
+    wrapper = mount(UeDialog, {
+      props: { modelValue: true, title: '底层' },
+      slots: { default: '<input class="low-mid" /><button class="low-last">底层按钮</button>' },
+      attachTo: document.body
+    });
+    extra = mount(UeDialog, {
+      props: { modelValue: true, title: '顶层' },
+      slots: { default: '<input class="top-mid" /><button class="top-last">顶层按钮</button>' },
+      attachTo: document.body
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // 顶层焦点停在中间控件：栈顶不拦截，下层也不该抢走它。
+    const mid = document.body.querySelector<HTMLElement>('.top-mid');
+    mid?.focus();
+    const event = new KeyboardEvent('keydown', {
+      key: 'Tab',
+      bubbles: true,
+      cancelable: true
+    });
+    window.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(mid);
+  });
+
   // 裁切器把对话框放在 `v-if` 后面挂载，且 modelValue 一开始就是 true，
   // 所以 watcher 永远等不到 false→true 的翻转。
   it('wires Escape and initial focus when created already open', async () => {
@@ -325,6 +354,18 @@ describe('UeDialog', () => {
     await top.setProps({ modelValue: false });
     top.unmount();
     extra = undefined;
+    expect(document.body.style.overflow).toBe('hidden');
+
+    await wrapper.setProps({ modelValue: false });
+    expect(document.body.style.overflow).toBe('');
+  });
+
+  // 将来若多一条绑定入口（例如换一种打开方式），重复 bind 不能让滚动锁计数
+  // 多加一次：关闭只释放一次，多出来的那一份会把页面永久锁死。
+  it('重复绑定只加锁一次', async () => {
+    await openDialog();
+    // 从组件外部再走一次内部绑定路径，模拟第二条绑定入口。
+    (wrapper.vm as unknown as { bind: () => void }).bind();
     expect(document.body.style.overflow).toBe('hidden');
 
     await wrapper.setProps({ modelValue: false });

@@ -72,6 +72,9 @@ const onKey = (event: KeyboardEvent) => {
     return;
   }
   if (event.key !== 'Tab') return;
+  // 焦点陷阱也要让栈顶独占：两层对话框时，下层若也把 Tab 拉回自己的面板，
+  // 焦点就会在两层之间来回跳，永远走不出上层的输入区。
+  if (!isTop(overlayId)) return;
   const items = focusables();
   // The close button is always rendered, so an open panel always holds at least
   // one focusable — this only guards the indexing below.
@@ -94,6 +97,9 @@ const onKey = (event: KeyboardEvent) => {
 };
 
 function bind() {
+  // 打开与挂载两条路径都可能调到这里；重复绑定会让滚动锁计数多加一次，
+  // 而关闭时只释放一次，页面就会永久停在 overflow:hidden。
+  if (bound) return;
   lastFocused = document.activeElement as HTMLElement | null;
   push(overlayId);
   window.addEventListener('keydown', onKey, true);
