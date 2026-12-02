@@ -309,6 +309,18 @@ export const ImageUpload = Extension.create<ImageUploadOptions>({
   }
 });
 
+/**
+ * 宿主回调是外部代码，抛错不能打断上传流程：筛选阶段会中断同批其余文件，
+ * `reportUnplaceable` 会中断剩余文件的上报，微任务路径还会变成未捕获异常。
+ */
+function safeOnError(options: ImageUploadOptions, error: UploadError): void {
+  try {
+    options.onError?.(error);
+  } catch {
+    // 吞掉宿主错误，保住上传流程。
+  }
+}
+
 /** 过滤掉不支持或超限的文件，并逐个上报；返回可上传的文件与格式化的上限。 */
 function filterUploadFiles(
   files: File[],
@@ -316,22 +328,13 @@ function filterUploadFiles(
 ): { accepted: File[]; max: string } {
   const maxSize = typeof options.maxSize === 'function' ? options.maxSize() : options.maxSize;
   const max = formatSize(maxSize);
-  // 回调是宿主代码，抛错不能中断筛选：否则后面的文件不再判定，微任务里的
-  // upload 也永远启动不了，占位符和文档状态会停在半路。取舍同 finishUpload。
-  const report = (error: UploadError) => {
-    try {
-      options.onError?.(error);
-    } catch {
-      // 吞掉宿主错误，保住上传流程。
-    }
-  };
   const accepted = files.filter((file) => {
     if (!isAcceptedFile(file, options.accept)) {
-      report({ code: 'unsupported', file, size: formatSize(file.size), max });
+      safeOnError(options, { code: 'unsupported', file, size: formatSize(file.size), max });
       return false;
     }
     if (file.size > maxSize) {
-      report({ code: 'too-large', file, size: formatSize(file.size), max });
+      safeOnError(options, { code: 'too-large', file, size: formatSize(file.size), max });
       return false;
     }
     return true;
@@ -343,7 +346,7 @@ function filterUploadFiles(
 function reportUnplaceable(files: File[], options: ImageUploadOptions): void {
   const { accepted, max } = filterUploadFiles(files, options);
   accepted.forEach((file) => {
-    options.onError?.({ code: 'failed', file, size: formatSize(file.size), max });
+    safeOnError(options, { code: 'failed', file, size: formatSize(file.size), max });
   });
 }
 

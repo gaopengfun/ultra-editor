@@ -607,6 +607,27 @@ describe('ImageUpload placeholder', () => {
     expect(onUploadError).toHaveBeenCalled();
   });
 
+  // 位置不可放置时逐张上报失败。宿主回调抛错不能让遍历中断：其余文件再也
+  // 收不到通知，微任务路径还会把异常变成未捕获异常。
+  it('位置不可放置时 onError 抛错仍逐张上报', async () => {
+    const throwingOnError = vi.fn(() => {
+      throw new Error('host error');
+    });
+    const editor = createEditor(
+      { upload: { upload }, onUploadError: throwingOnError },
+      '<p>很长的正文</p>'
+    );
+
+    editor.commands.setTextSelection(5);
+    editor.commands.uploadImages([imageFile('a.png'), imageFile('b.png')]);
+    editor.commands.clearContent();
+    await flush();
+
+    expect(throwingOnError).toHaveBeenCalledTimes(2);
+    expect(editor.getHTML()).not.toContain('<img');
+    expect(placeholders(editor)).toBe(0);
+  });
+
   it('同位置两批上传按发起顺序落盘，即使后发起的先完成', async () => {
     const first = deferred<string>();
     const second = deferred<string>();
