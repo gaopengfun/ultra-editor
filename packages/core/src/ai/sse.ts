@@ -91,11 +91,9 @@ export async function assertOk(response: Response): Promise<void> {
 }
 
 /**
- * Guard a 200 response that is not an event stream. A gateway that ignores
- * `stream: true` answers with one JSON document; `readSSE` would find no
- * `data:` events and the generation would come back silently empty, looking
- * like success. Fail loudly instead, with the same bounded body detail
- * `assertOk` uses.
+ * 守住“HTTP 200 但不是事件流”的响应。忽略 `stream: true` 的网关会回一份完整
+ * JSON，`readSSE` 在其中找不到任何 `data:` 事件，生成结果就会静默为空、看起来
+ * 像成功。这里要失败得明确，并复用 `assertOk` 那套带长度上限的 body 详情。
  */
 export async function assertEventStream(response: Response): Promise<void> {
   const contentType = response.headers.get('content-type');

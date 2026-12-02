@@ -282,7 +282,7 @@ describe('assertEventStream', () => {
   });
 
   it('throws with a body detail truncated to 300 chars for a JSON response', async () => {
-    // A gateway that ignored `stream: true`: one JSON document instead of events.
+    // 网关忽略了 `stream: true`：回一份 JSON 文档而不是事件流。
     const response = new Response('j'.repeat(500), {
       status: 200,
       headers: { 'content-type': 'application/json' }
