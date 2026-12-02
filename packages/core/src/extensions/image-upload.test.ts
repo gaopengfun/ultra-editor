@@ -641,6 +641,68 @@ describe('ImageUpload placeholder', () => {
     expect(placeholders(editor)).toBe(0);
   });
 
+  it('占位符跨 tick 漂移后，两批仍按发起顺序落盘', async () => {
+    const first = deferred<string>();
+    const second = deferred<string>();
+    upload = vi
+      .fn<UploadHandler>()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const editor = makeEditor({ upload: { upload } }, '<p>ab</p>');
+
+    // A 在位置 2 发起并落下占位符。
+    editor.commands.setTextSelection(2);
+    editor.commands.uploadImages([imageFile('a.png')]);
+    await Promise.resolve();
+
+    // 在 A 前面插入字符，占位符漂到 3；B 在新位置 3 发起。
+    editor.commands.insertContentAt(1, 'x');
+    editor.commands.setTextSelection(3);
+    editor.commands.uploadImages([imageFile('b.png')]);
+    await Promise.resolve();
+
+    // B 先完成：不同 tick 也必须等 A 先落盘（槽键要跟着占位符漂移）。
+    second.resolve('https://cdn.test/second.png');
+    await flush();
+    expect(editor.getHTML()).not.toContain('https://cdn.test/second.png');
+
+    first.resolve('https://cdn.test/first.png');
+    await flush();
+
+    const html = editor.getHTML();
+    expect(placeholders(editor)).toBe(0);
+    expect(html.indexOf('https://cdn.test/first.png')).toBeLessThan(
+      html.indexOf('https://cdn.test/second.png')
+    );
+  });
+
+  it('onError 抛错后同位置下一批仍能 flush', async () => {
+    const first = deferred<string>();
+    const second = deferred<string>();
+    upload = vi
+      .fn<UploadHandler>()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const throwingOnError = vi.fn(() => {
+      throw new Error('host error');
+    });
+    const editor = makeEditor({ upload: { upload }, onUploadError: throwingOnError });
+
+    editor.commands.uploadImages([imageFile('a.png')]);
+    editor.commands.uploadImages([imageFile('b.png')]);
+    await Promise.resolve();
+
+    second.resolve('https://cdn.test/second.png');
+    await flush();
+    first.reject(new Error('boom'));
+    await flush();
+
+    // 宿主回调抛错不能把这一格永远锁住。
+    expect(throwingOnError).toHaveBeenCalled();
+    expect(editor.getHTML()).toContain('https://cdn.test/second.png');
+    expect(placeholders(editor)).toBe(0);
+  });
+
   it('never starts uploads when torn down before the microtask runs', async () => {
     const editor = makeEditor({ upload: { upload } });
 

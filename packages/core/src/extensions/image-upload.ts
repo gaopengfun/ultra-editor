@@ -90,13 +90,21 @@ const uploadQueues = new WeakMap<Editor, UploadRequest[]>();
  * 完成时），这样先发起的批次即使还没上传完，后发起的也只能排队等它。
  */
 interface SlotChain {
+  /**
+   * 槽当前的占位符位置。占位符会随文档编辑漂移，而新批次是按“此刻的位置”
+   * 入队的；只记发起时的坐标会让漂移后的两批各自开槽、绕过顺序保证。
+   * 每次 view.update 都用 anchor 占位符的真实位置重新同步它。
+   */
+  pos: number;
+  /** 最近一批的第一个占位符 id，用来在漂移后定位这个槽。 */
+  anchor: symbol;
   /** 该位置最后一个待 flush 批次之后的 Promise。 */
   tail: Promise<void>;
   /** 该位置还有多少批次没有 flush 完；归零即可释放这一格。 */
   pending: number;
 }
 
-const flushChains = new WeakMap<EditorView, Map<number, SlotChain>>();
+const uploadSlots = new WeakMap<EditorView, SlotChain[]>();
 
 /** 视图销毁时需要放行的批次闸门，避免残留的链永久挂起。 */
 const viewGates = new WeakMap<EditorView, Set<() => void>>();
@@ -227,6 +235,13 @@ export const ImageUpload = Extension.create<ImageUploadOptions>({
         view(view) {
           return {
             update(currentView) {
+              // 先同步槽位置再消费队列：占位符随编辑漂移后，槽必须记着它
+              // 现在在哪，新批次的 pos 才能匹配到同一条链（否则跨 tick 的两批
+              // 会各自开槽，后发起的先完成就把先发起的挤到后面）。
+              uploadSlots.get(currentView)?.forEach((slot) => {
+                const moved = placeholderPos(currentView, slot.anchor);
+                if (moved != null) slot.pos = moved;
+              });
               if (!queue.length) return;
               // 读取即失效：同一 tick 里可能触发多次 view.update，不清空会重复上传。
               // 先清空再启动，即使某批文件的 onError 抛错，队列也不会残留。
@@ -368,10 +383,18 @@ function startUploads(
 
   // 在批次发起时就占住该位置链上的一格：后发起的批次即使先上传完，也要等
   // 这一格放行后才能 flush，文档顺序因此与发起顺序一致（IMG-2）。
-  const registry = flushChains.get(view) ?? new Map<number, SlotChain>();
-  flushChains.set(view, registry);
-  const slot = registry.get(pos) ?? { tail: Promise.resolve(), pending: 0 };
-  registry.set(pos, slot);
+  const slots = uploadSlots.get(view) ?? [];
+  uploadSlots.set(view, slots);
+  const slot = slots.find((candidate) => candidate.pos === pos) ?? {
+    pos,
+    anchor: entries[0].id,
+    tail: Promise.resolve(),
+    pending: 0
+  };
+  if (!slots.includes(slot)) slots.push(slot);
+  // 最新一批的占位符作为锚点：它漂到哪，槽就跟着记到哪。
+  slot.pos = pos;
+  slot.anchor = entries[0].id;
   slot.pending += 1;
   const run = slot.tail
     .then(() => ready)
@@ -382,7 +405,7 @@ function startUploads(
   // 的 Promise。release 同时把用完的格子从表里删掉，避免长期存着 File。
   const release = () => {
     slot.pending -= 1;
-    if (slot.pending === 0) registry.delete(pos);
+    if (slot.pending === 0) slots.splice(slots.indexOf(slot), 1);
   };
   slot.tail = run.then(release, release);
 
@@ -428,7 +451,12 @@ async function finishUpload(
 
   if (view.isDestroyed) return;
   if (url === null) {
-    options.onError?.({ code: 'failed', file, size: formatSize(file.size), max });
+    try {
+      options.onError?.({ code: 'failed', file, size: formatSize(file.size), max });
+    } catch {
+      // 回调是宿主代码，抛错不能中断上传记账：否则 worker 退出、settle 永不执行，
+      // 同位置的后一批会一直等这一格直到视图销毁。
+    }
   }
 
   batch.results.set(id, url);
