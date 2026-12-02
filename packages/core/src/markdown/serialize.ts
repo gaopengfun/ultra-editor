@@ -79,14 +79,12 @@ function destination(url: string): string {
 }
 
 /**
- * A link or image title, escaped so the parser reads the same text back.
+ * 链接或图片标题的转义，使解析器读回同一段文本。
  *
- * The parser takes everything between the opening and closing quote, so a quote
- * of the title's own would end it early and leave the rest of the node as loose
- * text; a trailing backslash could likewise swallow the closing quote. Escaping
- * both keeps the whole node intact. The parser's backslash pass already turns
- * `\\` into a placeholder before titles are scanned, so the doubled backslash
- * survives as one.
+ * 解析器把引号之间的内容整段当作标题，所以标题自身的引号会提前闭合它，余下
+ * 部分退化成游离文本；结尾的反斜杠同样会吞掉闭合引号。两者都转义才能保住
+ * 整个节点。解析器的反斜杠处理在扫描标题之前就已把 `\\` 换成占位符，所以
+ * 双写的反斜杠最终只还原成一个。
  */
 function escapeTitle(value: string): string {
   return value.replace(/([\\"])/g, '\\$1');
