@@ -12,7 +12,8 @@
     "dev": "pnpm --filter playground dev",
     "build": "pnpm --filter @ultra-editor/core build && pnpm --filter @ultra-editor/vue build",
     "watch": "pnpm -r --parallel --filter @ultra-editor/core --filter @ultra-editor/vue watch",
-    "build:playground": "pnpm build && pnpm --filter playground build && node scripts/smoke-playground-dist.mjs",
+    "build:playground": "pnpm build && pnpm smoke:playground",
+    "smoke:playground": "pnpm --filter playground build && node scripts/smoke-playground-dist.mjs",
     "type-check": "pnpm -r --parallel type-check",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -22,7 +23,7 @@
     "lint:fix": "oxlint . --fix -D correctness --ignore-path .gitignore",
     "format": "prettier --write \"packages/*/src/**/*.{ts,vue,css}\" \"packages/core/styles/**/*.css\" \"playground/src/**/*.{ts,vue,css}\"",
     "format:check": "prettier --check \"packages/*/src/**/*.{ts,vue,css}\" \"packages/core/styles/**/*.css\" \"playground/src/**/*.{ts,vue,css}\"",
-    "verify": "pnpm format:check && pnpm lint && pnpm type-check && pnpm test:coverage && pnpm build && pnpm test:dist",
+    "verify": "pnpm format:check && pnpm lint && pnpm type-check && pnpm test:coverage && pnpm build && pnpm test:dist && pnpm smoke:playground",
     "changeset": "changeset",
     "version-packages": "changeset version",
     "release": "pnpm verify && changeset publish"
