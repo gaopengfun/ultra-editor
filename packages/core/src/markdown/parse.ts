@@ -134,6 +134,77 @@ const LINK = new RegExp(String.raw`\[([^\]]*)\]\(\s*(<[^>]*>|${DEST})${TAIL}`, '
 const bareUrl = (url: string) =>
   url.startsWith('<') && url.endsWith('>') ? url.slice(1, -1) : url;
 
+/** 正则 `\S` 的逐字符版本；字符串结束不算一个非空白字符。 */
+const isNonSpace = (text: string, at: number) => at < text.length && !/\s/.test(text[at]);
+
+/** 正则 `\b` 使用的词字符集合。 */
+const WORD_CHAR = /[0-9A-Za-z_]/;
+
+interface EmphasisRule {
+  /** 同一趟里可互相配对的定界符；同一位置最多命中一个。 */
+  delimiters: readonly string[];
+  /** 定界符之外的额外开标记条件，比如 `_` 的词边界。 */
+  canOpen?: (text: string, at: number) => boolean;
+  /** 定界符之外的额外收标记条件，比如 `_` 的词边界。 */
+  canClose?: (text: string, at: number) => boolean;
+  wrap: (inner: string) => string;
+}
+
+/**
+ * 一趟线性扫描里完成一种强调的配对。
+ *
+ * 旧实现是四个惰性正则：每个开标记都要向后扫到串尾找收标记，一堆未配对的
+ * 定界符就能把整段拖成 O(n²)。收标记的位置只由字符本身决定，与开标记无关，
+ * 所以当前位置找不到合法收标记时，之后任何开标记也不可能找到——把它记下来
+ * 直接跳过该类型。配对成功的区间不会再被扫描，整趟是线性的。
+ */
+function applyEmphasis(text: string, rule: EmphasisRule): string {
+  const { delimiters, canOpen, canClose, wrap } = rule;
+
+  const delimiterAt = (at: number): string | null => {
+    for (const delimiter of delimiters) {
+      if (text.startsWith(delimiter, at)) return delimiter;
+    }
+    return null;
+  };
+
+  const exhausted = new Set<string>();
+  let out = '';
+  let cursor = 0;
+  for (let at = 0; at < text.length; at += 1) {
+    const delimiter = delimiterAt(at);
+    if (!delimiter || exhausted.has(delimiter)) continue;
+
+    const contentAt = at + delimiter.length;
+    // 开标记后必须紧跟非空白（正则里的 `(?=\S)`），否则这个定界符只是字面字符。
+    if (!isNonSpace(text, contentAt)) continue;
+    if (canOpen && !canOpen(text, at)) continue;
+
+    // 正文至少一个字符，且结束前必须是非空白——收标记从 opener 之后第二个字符起找。
+    let closer = -1;
+    for (let end = contentAt + 1; end + delimiter.length <= text.length; end += 1) {
+      if (
+        text.startsWith(delimiter, end) &&
+        isNonSpace(text, end - 1) &&
+        (!canClose || canClose(text, end))
+      ) {
+        closer = end;
+        break;
+      }
+    }
+
+    if (closer === -1) {
+      exhausted.add(delimiter);
+      continue;
+    }
+
+    out += text.slice(cursor, at) + wrap(text.slice(contentAt, closer));
+    cursor = closer + delimiter.length;
+    at = cursor - 1; // 循环末尾的 `at += 1` 正好从收标记之后继续
+  }
+  return out + text.slice(cursor);
+}
+
 /**
  * Emphasis, strikethrough and hard breaks, over text that is already HTML-escaped
  * and may hold placeholders. Split out because a link label needs exactly this
@@ -141,21 +212,35 @@ const bareUrl = (url: string) =>
  * escapes are already parked, and re-escaping would show the reader `&lt;code&gt;`.
  */
 function emphasize(escaped: string): string {
-  return (
-    escaped
-      .replace(/~~(?=\S)([\s\S]*?\S)~~/g, '<s>$1</s>')
-      // Longest delimiter first. Left to the `**` and `*` rules in sequence,
-      // `***both***` closes the outer tag before the inner one and emits
-      // overlapping markup that no HTML parser will read back the way it looks.
-      .replace(/(\*\*\*|___)(?=\S)([\s\S]*?\S)\1/g, '<em><strong>$2</strong></em>')
-      .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, '<strong>$2</strong>')
-      .replace(/\*(?=\S)([\s\S]*?\S)\*/g, '<em>$1</em>')
-      // A lone `_` only opens emphasis at a word boundary, so `snake_case_name`
-      // stays a word rather than becoming italics with a stray underscore.
-      .replace(/\b_(?=\S)([\s\S]*?\S)_\b/g, '<em>$1</em>')
-      // Two trailing spaces: GFM's hard break.
-      .replace(/ {2,}\n/g, '<br>')
-  );
+  let text = applyEmphasis(escaped, {
+    delimiters: ['~~'],
+    wrap: (inner) => `<s>${inner}</s>`
+  });
+  // Longest delimiter first. Left to the `**` and `*` rules in sequence,
+  // `***both***` closes the outer tag before the inner one and emits
+  // overlapping markup that no HTML parser will read back the way it looks.
+  text = applyEmphasis(text, {
+    delimiters: ['***', '___'],
+    wrap: (inner) => `<em><strong>${inner}</strong></em>`
+  });
+  text = applyEmphasis(text, {
+    delimiters: ['**', '__'],
+    wrap: (inner) => `<strong>${inner}</strong>`
+  });
+  text = applyEmphasis(text, {
+    delimiters: ['*'],
+    wrap: (inner) => `<em>${inner}</em>`
+  });
+  // A lone `_` only opens emphasis at a word boundary, so `snake_case_name`
+  // stays a word rather than becoming italics with a stray underscore.
+  text = applyEmphasis(text, {
+    delimiters: ['_'],
+    canOpen: (source, at) => at === 0 || !WORD_CHAR.test(source[at - 1]),
+    canClose: (source, at) => at + 1 >= source.length || !WORD_CHAR.test(source[at + 1]),
+    wrap: (inner) => `<em>${inner}</em>`
+  });
+  // Two trailing spaces: GFM's hard break.
+  return text.replace(/ {2,}\n/g, '<br>');
 }
 
 /**

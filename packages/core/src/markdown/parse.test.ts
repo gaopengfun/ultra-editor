@@ -18,6 +18,27 @@ describe('inline markdown', () => {
   it('leaves underscores inside a word alone', () => {
     // `snake_case_name` is an identifier, not italics with a stray underscore.
     expect(inlineToHTML('snake_case_name')).toBe('snake_case_name');
+    expect(inlineToHTML('a _b_ c')).toBe('a <em>b</em> c');
+    // 词内下划线不能收尾，但字符串末尾可以。
+    expect(inlineToHTML('_a__')).toBe('<em>a_</em>');
+  });
+
+  it('nests emphasis and leaves unmatched delimiters as text', () => {
+    expect(inlineToHTML('**a *b* c**')).toBe('<strong>a <em>b</em> c</strong>');
+    expect(inlineToHTML('*a **b** c*')).toBe('<em>a <strong>b</strong> c</em>');
+    expect(inlineToHTML('**a *b')).toBe('**a *b');
+    expect(inlineToHTML('* a*')).toBe('* a*');
+    // 收标记前是空白时不算收标记，要继续向后找。
+    expect(inlineToHTML('*a * b*')).toBe('<em>a * b</em>');
+  });
+
+  it('lets emphasis run across a line break', () => {
+    expect(inlineToHTML('*a\nb*')).toBe('<em>a\nb</em>');
+    expect(inlineToHTML('**a\nb**')).toBe('<strong>a\nb</strong>');
+  });
+
+  it('reads a triple underscore run as em inside strong', () => {
+    expect(inlineToHTML('___both___')).toBe('<em><strong>both</strong></em>');
   });
 
   it('takes code spans verbatim and lets them hold backticks', () => {
@@ -314,6 +335,32 @@ describe('block markdown', () => {
     const html = markdownToHTML('- a\n  1. b\n\n  para');
     expect(html).toContain('<li>a<p>para</p>');
     expect(html).not.toContain('<li>b<p>para</p>');
+  });
+
+  it('scans unmatched emphasis delimiters in linear time', () => {
+    // 从 Python 粘来的 `**kwargs`：几千个开标记，一个收标记都没有。旧实现的惰性
+    // 正则对每个开标记都要扫到串尾，100KB 实测 2.6 秒。
+    const sample = (kilobytes: number) =>
+      '# 标题\n\n' + '**kwargs '.repeat(Math.floor((kilobytes * 1024) / 9));
+    markdownToHTML(sample(4)); // 预热，别让首次调用的解析开销压到小样本上
+
+    const measure = (kilobytes: number) => {
+      const input = sample(kilobytes);
+      let best = Infinity;
+      for (let run = 0; run < 2; run += 1) {
+        const started = performance.now();
+        markdownToHTML(input);
+        best = Math.min(best, performance.now() - started);
+      }
+      return best;
+    };
+
+    const small = measure(25);
+    const large = measure(100);
+
+    expect(large).toBeLessThan(500);
+    // 线性算法随规模增长到约 4 倍；旧的二次方会到 16 倍。阈值留足 CI 抖动余量。
+    expect(large / small).toBeLessThanOrEqual(8);
   });
 
   it('scans a long unmatched backtick run in linear time', () => {
