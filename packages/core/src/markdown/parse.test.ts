@@ -273,6 +273,14 @@ describe('block markdown', () => {
     expect(markdownToHTML('- a\n\n- - -')).toBe('<ul><li>a</li></ul><hr>');
   });
 
+  it('空标记行后跟缩进文字时保留空首段', () => {
+    // `-\n  text` 与 `-\n\n  text` 是同一个 Markdown 歧义：手写时通常只想表达
+    // 一个段落，但序列化器用“空首段 + 第二段”表达 `<p></p><p>text</p>`，两者
+    // 在源码上无法区分。这里锁定优先保住编辑器自身往返的语义。
+    expect(markdownToHTML('-\n  text')).toBe('<ul><li><p></p><p>text</p></li></ul>');
+    expect(markdownToHTML('-\n\n  text')).toBe('<ul><li><p></p><p>text</p></li></ul>');
+  });
+
   it('starts a new list when a blank line returns to an outer level', () => {
     expect(markdownToHTML('  - deep\n\n- shallow')).toBe(
       '<ul><li>deep</li></ul><ul><li>shallow</li></ul>'

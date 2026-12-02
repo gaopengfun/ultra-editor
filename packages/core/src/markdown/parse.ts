@@ -468,10 +468,12 @@ function blocksToHTML(lines: string[], tight = false): string {
   const html: string[] = [];
   let buffer: string[] = [];
   let index = 0;
-  // 紧凑项首行是空的，说明标记后面那个空首段真实存在（序列化器用它让块
-  // 单独成行，比如 `-\n  ---`）。此后任何内容都是第二个块，不能再按紧凑
-  // 首段裸写：ProseMirror 的 listItem 要求以段落开头，否则会把块级内容
-  // （图片、表格、分隔线）从 `<li>` 里挪出去。
+  // 紧凑项首行是空的：它可能是序列化器为“空首段 + 后续块”写出的标记行
+  // （如 `-\n  ---`），也可能是手写或粘贴的 `-\n  text`。两者在 Markdown
+  // 层面无法区分（手写通常只想表达一个段落），这里选择优先保住编辑器自身
+  // 的往返——`<p></p><p>text</p>` 序列化后同样是 `-\n  text`。此后内容都按
+  // 第二个块处理，不能再裸写：listItem 要求以段落开头，否则 ProseMirror
+  // 会把块级内容（图片、表格、分隔线）从 `<li>` 里挪出去。
   const emptyFirstParagraph = tight && isBlank(lines[0]);
 
   const flush = () => {
