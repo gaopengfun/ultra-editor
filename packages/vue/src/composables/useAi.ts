@@ -418,15 +418,15 @@ export function useAi(
       // 先解锁再接受：`aiStreamAccept` 的第二笔事务是一次普通编辑，会经过
       // `onUpdate` 的锁守卫；锁着接受的话宿主永远收不到最终文档。
       lockEditor(false);
-      instance.commands.aiStreamAccept();
+      const wrote = instance.commands.aiStreamAccept();
       cleanup();
-      return true;
+      return wrote;
     }
 
     const text = state.text.trim();
     if (!text || !target) {
       cleanup();
-      return true;
+      return false;
     }
     if (!target.valid) {
       watchEdits(false);
@@ -439,16 +439,17 @@ export function useAi(
     // live positions of the original selection.
     const { from, to, blockAfter, inline } = target;
 
+    let wrote: boolean;
     if (placement === 'replace') {
       const content = inline ? inlineContent(text) : blockContent(text);
-      instance.chain().focus().insertContentAt({ from, to }, content).run();
+      wrote = instance.chain().focus().insertContentAt({ from, to }, content).run();
     } else {
       // "Below" always means a new block after the one being worked on — never
       // spliced into the middle of the host paragraph.
-      instance.chain().focus().insertContentAt(blockAfter, blockContent(text)).run();
+      wrote = instance.chain().focus().insertContentAt(blockAfter, blockContent(text)).run();
     }
     cleanup();
-    return true;
+    return wrote;
   }
 
   function discard() {

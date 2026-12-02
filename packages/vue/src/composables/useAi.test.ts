@@ -202,12 +202,25 @@ describe('useAi — writing into the document', () => {
     await step.emit('第一');
     await step.emit('段');
     await step.end();
-    ai.accept();
+    expect(ai.accept()).toBe(true);
 
     expect(html()).toBe('<p>正文</p><p>第一段</p>');
 
     editor.value?.commands.undo();
     expect(html()).toBe(before);
+  });
+
+  it('reports false when accepting an insert has nothing left to write', async () => {
+    const step = stepProvider();
+    const { ai, editor, html } = harness('<p>正文</p>', step.provider);
+
+    ai.start('continue');
+    await step.emit('生成');
+    // 宿主整篇换文档会作废流式区间；这时 accept 已经无字可落。
+    editor.value?.commands.setContent('<p>宿主</p>');
+
+    expect(ai.accept()).toBe(false);
+    expect(html()).toBe('<p>宿主</p>');
   });
 
   it('leaves no trace in the document when the generation is discarded', async () => {
@@ -589,6 +602,16 @@ describe('useAi — transforming a selection', () => {
 
     expect(step.requests[0].text).toBe('');
     await step.end();
+  });
+
+  it('reports false when a transform produced no text', () => {
+    const step = stepProvider();
+    const { ai, select } = harness('<p>第一段落</p>', step.provider);
+
+    select(1, 5);
+    ai.start('improve');
+
+    expect(ai.accept()).toBe(false);
   });
 
   it('replaces only the selected words, without tearing the paragraph in three', async () => {
