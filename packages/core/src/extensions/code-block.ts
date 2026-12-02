@@ -472,9 +472,8 @@ export const UltraCodeBlock = CodeBlockLowlight.extend<UltraCodeBlockOptions>({
       /* Assembly ----------------------------------------------------------- */
 
       bar.append(trigger);
-      // No clipboard means no button at all. A copy control that silently does
-      // nothing on an insecure origin is worse than one that was never offered —
-      // and `hidden` is not enough, author CSS can restyle it back into view.
+      // 没有剪贴板就干脆不显示按钮。在不安全来源上点了毫无反应的复制控件，
+      // 比根本不提供更糟——而且 `hidden` 也不够，作者 CSS 能把它重新显示出来。
       if (navigator.clipboard) bar.append(copy);
       dom.append(bar, pre);
 

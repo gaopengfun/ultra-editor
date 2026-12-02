@@ -35,7 +35,7 @@ function pick(key: string, ai: SlashContext['ai'] = () => {}) {
   return editor;
 }
 
-/** The range covering `text` in the first text block that contains it. */
+/** 覆盖 `text` 的区间，落在第一个包含它的文本块里。 */
 function textRange(editor: Editor, text: string) {
   let from = -1;
   editor.state.doc.descendants((node, pos) => {

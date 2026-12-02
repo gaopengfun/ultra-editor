@@ -131,13 +131,12 @@ onMounted(async () => {
 /* Markdown ------------------------------------------------------------------- */
 
 /**
- * Source mode: the document becomes the Markdown that describes it, in a plain
- * textarea, and comes back when the author leaves.
+ * 源码模式：文档变成描述它的 Markdown，放在纯文本 textarea 里，作者离开时再写回。
  *
- * The textarea is the source of truth while it is open — the document is only
- * ever written *from* it, never back into it. Re-deriving the text from the
- * document on each keystroke would reformat what the author is halfway through
- * typing, which is the one thing a source view must never do.
+ * textarea 打开时是权威输入，但不是唯一写入方向：宿主通过 modelValue、
+ * setContent、clear 改文档时，`syncSource` 会把文档同步进 textarea。只有作者
+ * 在 textarea 里的输入才允许反向写回文档——每次按键都从文档重新推导源码，会把
+ * 作者打到一半的内容重新格式化，而这是源码视图绝不能做的事。
  */
 const sourceMode = ref(false);
 const source = ref('');

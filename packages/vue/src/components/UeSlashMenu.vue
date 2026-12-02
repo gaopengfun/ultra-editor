@@ -75,7 +75,7 @@ watch(
   { immediate: true }
 );
 
-/* Dismissal and repositioning ----------------------------------------------- */
+/* 关闭与重新定位 ------------------------------------------------------------- */
 
 // Tiptap 的 Suggestion 只有 renderer 调 `props.mount()` 时才会替我们挂 outside-click；
 // 这个组件从未调用它，面板又是 fixed 定位，页面滚走后会停在旧视口坐标上，所以

@@ -576,8 +576,8 @@ describe('code block copy button', () => {
     Reflect.deleteProperty(navigator, 'clipboard');
     editor = makeEditor('<pre><code>a{}</code></pre>');
 
-    // A button that silently does nothing on an insecure origin is worse than
-    // none — and `hidden` is not enough: author CSS can restyle it back into view.
+    // 在不安全来源上点了毫无反应的按钮，比根本不提供更糟——而且 `hidden`
+    // 也不够：作者 CSS 能把它重新显示出来。
     expect(editor.view.dom.querySelector('.ue-codeblock__copy')).toBeNull();
   });
 

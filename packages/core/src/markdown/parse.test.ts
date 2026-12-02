@@ -4,7 +4,7 @@ import { inlineToHTML, markdownToHTML } from './parse';
 /** The parser's private-use sentinel for parked HTML, spelled out. */
 const MARK = '\uE000';
 
-/** \u540C\u4E00\u4EFD\u8F93\u5165 best-of-3 \u7684\u89E3\u6790\u8017\u65F6\uFF1B\u6027\u80FD\u6D4B\u8BD5\u7528\u589E\u957F\u6BD4\uFF0C\u907F\u514D\u7EDD\u5BF9\u8017\u65F6\u53D7\u673A\u5668\u5F71\u54CD\u3002 */
+/** 同一份输入 best-of-3 的解析耗时；性能测试用增长比，避免绝对耗时受机器影响。 */
 const fastestParse = (input: string) => {
   let best = Infinity;
   for (let run = 0; run < 3; run += 1) {

@@ -269,11 +269,9 @@ export const GhostText = Extension.create<GhostTextOptions>({
               // A suggestion is on screen: nothing to schedule.
               if (current?.suggestion) return;
 
-              // One just went away — accepted with Tab, dismissed with Esc, or
-              // invalidated by an edit / cursor move. Abort whatever is still
-              // streaming: Esc changes neither the doc nor the selection, so
-              // without this the request runs on and its next chunk puts the
-              // dismissed suggestion straight back on screen.
+              // 建议刚刚消失——可能是 Tab 接受、Esc 关闭，也可能是编辑或移动光标
+              // 让它过期。无论哪种都中止还在流的请求：Esc 既不改文档也不改选区，
+              // 不中止的话请求会继续跑，下一个分片又把已关闭的建议放回屏幕上。
               if (previous?.suggestion) {
                 cancel();
                 // 主动关闭后不再追问；输入或移动只是让建议过期，
