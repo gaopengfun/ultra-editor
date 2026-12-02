@@ -289,6 +289,44 @@ describe('block markdown', () => {
     );
   });
 
+  it('同层 bullet 后接 ordered 仍是同一项的第二个子列表', () => {
+    // `1. c` 与 `- b` 同处一层，都是 a 的子列表；换标记类型不该让它脱离 <li>
+    // 变成顶层列表（序列化器写出的混合子列表正是这个形状）。
+    expect(markdownToHTML('- a\n  - b\n  1. c')).toBe(
+      '<ul><li>a<ul><li>b</li></ul><ol><li>c</li></ol></li></ul>'
+    );
+  });
+
+  it('同层反复切换标记类型时每个 run 都留在父项里', () => {
+    expect(markdownToHTML('- a\n  - b\n  1. c\n  - d')).toBe(
+      '<ul><li>a<ul><li>b</li></ul><ol><li>c</li></ol><ul><li>d</li></ul></li></ul>'
+    );
+  });
+
+  it('深层换标记类型只影响其所属的项', () => {
+    // `1. c` 与 `- b` 同层（level 1），新的 ol 挂在 a 下，而不是混进 b 的子树。
+    expect(markdownToHTML('- a\n  - b\n    1. x\n  1. c')).toBe(
+      '<ul><li>a<ul><li>b<ol><li>x</li></ol></li></ul><ol><li>c</li></ol></li></ul>'
+    );
+  });
+
+  it('顶层换标记类型仍结束当前列表', () => {
+    // 只有 level 0 的类型切换才真的把列表断开。
+    expect(markdownToHTML('- a\n  - b\n1. c')).toBe(
+      '<ul><li>a<ul><li>b</li></ul></li></ul><ol><li>c</li></ol>'
+    );
+  });
+
+  it('没有同层前项或父项时保持顶层列表', () => {
+    // 文档直接以缩进列表开头，第一层没有可挂靠的父项；换类型后仍是两个顶层列表。
+    expect(markdownToHTML('  - deep\n  1. c')).toBe('<ul><li>deep</li></ul><ol><li>c</li></ol>');
+    // 跳级缩进后回到 2 格：这一层此前没有同层项，不是同层换类型的延续，
+    // 当前仍按顶层列表渲染（跨层交错的残余，本任务不处理）。
+    expect(markdownToHTML('- a\n    1. b\n  - c')).toBe(
+      '<ul><li>a<ol><li>b</li></ol></li></ul><ul><li>c</li></ul>'
+    );
+  });
+
   it('keeps an item that dedents below the level the run started at', () => {
     expect(markdownToHTML('  - deep\n- shallow')).toBe(
       '<ul><li>deep</li></ul><ul><li>shallow</li></ul>'

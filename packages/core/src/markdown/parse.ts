@@ -400,6 +400,34 @@ function ownerOf(items: ListItem[], line: string): ListItem {
   return items[items.length - 1];
 }
 
+/** 同层最近一项，以及这一层所属的父项。 */
+interface PriorRun {
+  sibling: ListItem;
+  owner: ListItem;
+}
+
+/**
+ * 回溯同层最近的一项及其父项。
+ *
+ * 同层换了标记类型时，新项是父项下的另一个子列表，需要挂回父项的块序列。
+ * 回溯要越过更深的嵌套项：遇到第一个同层项记作 sibling，再往前遇到第一个
+ * 更浅的项就是 owner。文档直接从缩进列表开始（第一项就在 level > 0）时没有
+ * owner，或这一层此前没有同层项时 sibling 不存在，两种情况都返回 null，
+ * 交给顶层 drain 按并列列表渲染。
+ */
+function priorRun(items: ListItem[], level: number): PriorRun | null {
+  let sibling: ListItem | undefined;
+  for (let index = items.length - 1; index >= 0; index--) {
+    const candidate = items[index];
+    if (candidate.level < level) {
+      return sibling ? { sibling, owner: candidate } : null;
+    }
+    // 反向扫描遇到的第一个同层项才是最近一项；更早的同层项属于前一个 run。
+    if (candidate.level === level) sibling ??= candidate;
+  }
+  return null;
+}
+
 /** Render one run of same-level items, recursing into anything indented deeper. */
 function renderList(items: ListItem[], from: number): { html: string; next: number } {
   const { level, ordered } = items[from];
@@ -579,10 +607,21 @@ function blocksToHTML(lines: string[], tight = false): string {
               indent,
               blocks: [{ kind: 'lines', lines: contentLines }]
             };
+            // 同层换标记类型：新 run 是同一父项的另一个子列表，必须作为父项的
+            // 一块挂回去，否则 drain 只看到类型变化就会把它当作顶层列表吐出去，
+            // `<li>` 里就只剩第一种列表。判定要在入栈前做——入栈后自己就会成为
+            // 同层最近的一项。只有顶层（level 0）换类型才真的结束列表。
+            // 上一项同层且同类型是最常见的同级项，直接跳过回溯——否则长列表里
+            // 每一个项都要把前面的项重扫一遍。
+            const continuesRun = previous?.level === level && previous.ordered === item.ordered;
+            const run = !opensNested && level > 0 && !continuesRun ? priorRun(items, level) : null;
             items.push(item);
             if (previous && opensNested) {
               // 嵌套列表作为父项块序列中的一块，渲染时落在它前面的内容之后。
               previous.blocks.push({ kind: 'list', from: items.length - 1 });
+            } else if (run && run.sibling.ordered !== item.ordered) {
+              // 同一父项下的第二个子列表，按源码顺序排在前一个子列表之后。
+              run.owner.blocks.push({ kind: 'list', from: items.length - 1 });
             }
             activeIndent = indent;
             activeLines = contentLines;
