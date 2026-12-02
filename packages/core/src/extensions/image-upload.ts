@@ -1,6 +1,7 @@
 import { Extension, type Editor } from '@tiptap/core';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Mapping } from '@tiptap/pm/transform';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { EditorView } from '@tiptap/pm/view';
 import {
@@ -46,6 +47,19 @@ interface UploadRequest {
   files: File[];
 }
 
+/**
+ * 已从队列取出、等待微任务启动的批次。
+ *
+ * `pos` 是命令事务落地时的选区；之后同一 tick 里再 dispatch 的事务（例如
+ * `clearContent`）会把自己的 mapping 追加进来，微任务据此把位置带到真正
+ * 执行时的文档，而不是拿一个已经失效的旧坐标去插入。
+ */
+interface PendingUpload {
+  files: File[];
+  pos: number;
+  mapping: Mapping;
+}
+
 interface PlaceholderMeta {
   add?: Array<{ id: symbol; pos: number; side: number }>;
   remove?: symbol[];
@@ -66,6 +80,26 @@ const uploadKey = new PluginKey<UploadPluginState>('ueImageUpload');
  * setOptions 会连续触发），所以队列必须“读取即失效”，不能留在 state 里被重复消费。
  */
 const uploadQueues = new WeakMap<Editor, UploadRequest[]>();
+
+/**
+ * 同一个文档位置上的上传批次按照**发起顺序**串行 flush。
+ *
+ * 上传完成的先后由网络决定，但同一位置的多个批次必须按用户操作顺序落盘，
+ * 否则后发起、先完成的批次会抢先占住共享的占位符位置，把先发起的挤到后面。
+ * 链按位置分开（不同位置的批次互不影响），并在批次发起时就占位（而不是
+ * 完成时），这样先发起的批次即使还没上传完，后发起的也只能排队等它。
+ */
+interface SlotChain {
+  /** 该位置最后一个待 flush 批次之后的 Promise。 */
+  tail: Promise<void>;
+  /** 该位置还有多少批次没有 flush 完；归零即可释放这一格。 */
+  pending: number;
+}
+
+const flushChains = new WeakMap<EditorView, Map<number, SlotChain>>();
+
+/** 视图销毁时需要放行的批次闸门，避免残留的链永久挂起。 */
+const viewGates = new WeakMap<EditorView, Set<() => void>>();
 
 function uploadQueue(editor: Editor): UploadRequest[] {
   let queue = uploadQueues.get(editor);
@@ -151,6 +185,9 @@ export const ImageUpload = Extension.create<ImageUploadOptions>({
   addProseMirrorPlugins() {
     const options = this.options;
     const queue = uploadQueue(this.editor);
+    // 已消费、等待微任务启动的批次。命令事务本身在消费前就已 apply 过，
+    // 所以这里只会在它之后的事务上追加 mapping——正是需要映射掉的那些。
+    let pending: PendingUpload[] = [];
 
     return [
       new Plugin<UploadPluginState>({
@@ -158,9 +195,19 @@ export const ImageUpload = Extension.create<ImageUploadOptions>({
         state: {
           init: () => ({ decorations: DecorationSet.empty }),
           apply(tr, current) {
+            if (pending.length) {
+              pending.forEach((request) => request.mapping.appendMapping(tr.mapping));
+            }
             let next = current.decorations.map(tr.mapping, tr.doc);
             const meta = tr.getMeta(uploadKey) as PlaceholderMeta | true | undefined;
             if (meta && meta !== true) {
+              // 先删后加：flush 会把同一位置的兄弟占位符移到插入内容之后，
+              // 需要先移除映射出来的旧位置，再按新位置重新加回去。
+              if (meta.remove) {
+                meta.remove.forEach((id) => {
+                  next = next.remove(next.find(undefined, undefined, (spec) => spec.id === id));
+                });
+              }
               if (meta.add && isBrowser()) {
                 const missing = meta.add.filter(
                   ({ id }) => !next.find(undefined, undefined, (spec) => spec.id === id).length
@@ -172,32 +219,46 @@ export const ImageUpload = Extension.create<ImageUploadOptions>({
                   )
                 );
               }
-              if (meta.remove) {
-                meta.remove.forEach((id) => {
-                  next = next.remove(next.find(undefined, undefined, (spec) => spec.id === id));
-                });
-              }
             }
             // 触发事务（meta 为 true）只负责唤醒 view.update，插件状态里不再存队列。
             return { decorations: next };
           }
         },
-        view() {
+        view(view) {
           return {
             update(currentView) {
               if (!queue.length) return;
               // 读取即失效：同一 tick 里可能触发多次 view.update，不清空会重复上传。
               // 先清空再启动，即使某批文件的 onError 抛错，队列也不会残留。
               const requests = queue.splice(0);
+              // 这里读到的是整条链 run 完后的最终选区（链尾可能移动过选区），
+              // 不会像命令执行时那样停留在链起点。
+              const pos = currentView.state.selection.from;
               requests.forEach(({ files }) => {
+                const request: PendingUpload = { files, pos, mapping: new Mapping() };
+                pending.push(request);
                 // 从微任务里启动：同步启动会在 ProseMirror 自己的 update 中再
-                // dispatch 占位符事务。位置也在这里取——命令可能在链中间执行，
-                // 链尾还可能移动选区，必须等整条链落地后再读。
+                // dispatch 占位符事务。
                 queueMicrotask(() => {
+                  pending = pending.filter((item) => item !== request);
                   if (currentView.isDestroyed) return;
-                  startUploads(currentView, files, options, currentView.state.selection.from);
+                  // 同一 tick 的后续事务可能把原位置整段删掉（NEW-10：
+                  // uploadImages 后紧接 clearContent）。这时硬插会越界或落到
+                  // 无关内容里，只能按失败上报，不能静默丢图。
+                  const mapped = request.mapping.mapResult(pos);
+                  if (mapped.deleted) {
+                    reportUnplaceable(files, options);
+                    return;
+                  }
+                  const at = Math.min(mapped.pos, currentView.state.doc.content.size);
+                  startUploads(currentView, files, options, at);
                 });
               });
+            },
+            destroy() {
+              // 视图销毁后链不会再产生可见效果；放行所有闸门，避免残留 Promise
+              // 永久挂在链上。
+              viewGates.get(view)?.forEach((open) => open());
             }
           };
         },
@@ -233,12 +294,11 @@ export const ImageUpload = Extension.create<ImageUploadOptions>({
   }
 });
 
-function startUploads(
-  view: EditorView,
+/** 过滤掉不支持或超限的文件，并逐个上报；返回可上传的文件与格式化的上限。 */
+function filterUploadFiles(
   files: File[],
-  options: ImageUploadOptions,
-  pos: number
-): void {
+  options: ImageUploadOptions
+): { accepted: File[]; max: string } {
   const maxSize = typeof options.maxSize === 'function' ? options.maxSize() : options.maxSize;
   const max = formatSize(maxSize);
   const accepted = files.filter((file) => {
@@ -252,6 +312,24 @@ function startUploads(
     }
     return true;
   });
+  return { accepted, max };
+}
+
+/** 位置已随同 tick 的后续事务消失：不硬插，按失败上报（NEW-10）。 */
+function reportUnplaceable(files: File[], options: ImageUploadOptions): void {
+  const { accepted, max } = filterUploadFiles(files, options);
+  accepted.forEach((file) => {
+    options.onError?.({ code: 'failed', file, size: formatSize(file.size), max });
+  });
+}
+
+function startUploads(
+  view: EditorView,
+  files: File[],
+  options: ImageUploadOptions,
+  pos: number
+): void {
+  const { accepted, max } = filterUploadFiles(files, options);
   if (!accepted.length) return;
 
   const entries = accepted.map((file, index) => ({
@@ -269,7 +347,45 @@ function startUploads(
   // 等本批全部落定后再按文件顺序一起插入。逐个插入保证不了顺序：在段落边界，
   // ProseMirror 的 fitter 会相对于共享的占位符位置移动每张图片，第二个文件
   // 跑到第一个前面正是这样发生的。
-  const batch: UploadBatch = { entries, results: new Map() };
+  let resolveReady!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    resolveReady = resolve;
+  });
+  let gates = viewGates.get(view);
+  if (!gates) {
+    gates = new Set();
+    viewGates.set(view, gates);
+  }
+  gates.add(resolveReady);
+  const batch: UploadBatch = {
+    entries,
+    results: new Map(),
+    settle() {
+      gates.delete(resolveReady);
+      resolveReady();
+    }
+  };
+
+  // 在批次发起时就占住该位置链上的一格：后发起的批次即使先上传完，也要等
+  // 这一格放行后才能 flush，文档顺序因此与发起顺序一致（IMG-2）。
+  const registry = flushChains.get(view) ?? new Map<number, SlotChain>();
+  flushChains.set(view, registry);
+  const slot = registry.get(pos) ?? { tail: Promise.resolve(), pending: 0 };
+  registry.set(pos, slot);
+  slot.pending += 1;
+  const run = slot.tail
+    .then(() => ready)
+    .then(() => {
+      if (!view.isDestroyed) flushBatch(view, batch);
+    });
+  // 链上不能留下拒绝：一次 flush 抛错会让同一位置的后续批次永远等不到前面
+  // 的 Promise。release 同时把用完的格子从表里删掉，避免长期存着 File。
+  const release = () => {
+    slot.pending -= 1;
+    if (slot.pending === 0) registry.delete(pos);
+  };
+  slot.tail = run.then(release, release);
+
   let next = 0;
   const worker = async () => {
     while (next < entries.length) {
@@ -291,6 +407,8 @@ interface UploadBatch {
   entries: UploadEntry[];
   /** `null` 表示上传失败；键不存在表示还在进行中。 */
   results: Map<symbol, string | null>;
+  /** 本批结果全部落定，放行 flush 链上占住的那一格。 */
+  settle: () => void;
 }
 
 async function finishUpload(
@@ -314,16 +432,18 @@ async function finishUpload(
   }
 
   batch.results.set(id, url);
-  flushBatch(view, batch);
+  // 最后一个结果落定才放行链；flush 是否执行由链上的发起顺序决定。
+  if (batch.results.size === batch.entries.length) batch.settle();
 }
 
 /** 本批上传全部落定后，按文件顺序插入成功的那些。 */
 function flushBatch(view: EditorView, batch: UploadBatch): void {
-  if (batch.results.size < batch.entries.length) return;
-
   const ids = batch.entries.map((entry) => entry.id);
   // 所有占位符都从同一个位置开始；任意一个都能定位到那里。
-  const at = ids.map((id) => placeholderPos(view, id)).find((pos) => pos != null) ?? null;
+  const found = ids.map((id) => placeholderPos(view, id)).find((pos) => pos != null) ?? null;
+  // 占位符位置由 DecorationSet 映射得到，理论上总在文档内；再夹一次是为了
+  // 即便装饰集与实际文档短暂错位，也不会拿越界位置去 replaceWith（NEW-10）。
+  const at = found == null ? null : Math.min(found, view.state.doc.content.size);
 
   const nodes: ProseMirrorNode[] = [];
   batch.entries.forEach((entry) => {
@@ -341,11 +461,26 @@ function flushBatch(view: EditorView, batch: UploadBatch): void {
   const siblings = uploadKey
     .getState(view.state)!
     .decorations.find(undefined, undefined, (spec) => !ids.includes(spec.id as symbol));
+
   const tr = view.state.tr.replaceWith(at, at, nodes);
-  const add = siblings.map((decoration) => ({
+  // 与插入点同一位置的兄弟占位符必须排到刚插入的内容之后。DecorationSet
+  // 会把替换起点上的 widget 留在原地（assoc 越不过区间起点），同一位置
+  // 的后一批就会插到前一批前面——正是 IMG-2 的错序。
+  const inserted = new Set(nodes);
+  let insertedEnd = tr.mapping.map(at, 1);
+  tr.doc.descendants((node, pos) => {
+    if (inserted.has(node)) insertedEnd = Math.max(insertedEnd, pos + node.nodeSize);
+  });
+  const displaced = siblings.filter((decoration) => decoration.from === at);
+  const add = displaced.map((decoration) => ({
     id: decoration.spec.id as symbol,
-    pos: tr.mapping.map(decoration.from, 1),
+    pos: insertedEnd,
     side: decoration.spec.side as number
   }));
-  view.dispatch(tr.setMeta(uploadKey, { remove: ids, add } satisfies PlaceholderMeta));
+  view.dispatch(
+    tr.setMeta(uploadKey, {
+      remove: [...ids, ...displaced.map((decoration) => decoration.spec.id as symbol)],
+      add
+    } satisfies PlaceholderMeta)
+  );
 }

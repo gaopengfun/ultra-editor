@@ -570,6 +570,77 @@ describe('ImageUpload placeholder', () => {
     expect(editor.getHTML()).toBe('<p>换了内容</p>');
   });
 
+  it('uploadImages 后同 tick clearContent 不抛 RangeError，也不静默丢图', async () => {
+    const editor = createEditor({ upload: { upload }, onUploadError }, '<p>很长的正文</p>');
+
+    editor.commands.setTextSelection(5);
+    editor.commands.uploadImages([imageFile()]);
+    editor.commands.clearContent();
+    await flush();
+
+    // 内容已被清空，原位不再有意义：不往空文档里硬塞图片，且必须上报失败，
+    // 而不是让 Promise 无声 reject（NEW-10）。
+    expect(editor.getHTML()).not.toContain('<img');
+    expect(placeholders(editor)).toBe(0);
+    expect(onUploadError).toHaveBeenCalled();
+  });
+
+  it('同位置两批上传按发起顺序落盘，即使后发起的先完成', async () => {
+    const first = deferred<string>();
+    const second = deferred<string>();
+    upload = vi
+      .fn<UploadHandler>()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const editor = makeEditor({ upload: { upload } });
+
+    editor.commands.uploadImages([imageFile('a.png')]);
+    editor.commands.uploadImages([imageFile('b.png')]);
+    await Promise.resolve();
+    expect(placeholders(editor)).toBe(2);
+
+    // B 先完成：不能抢在 A 前面落盘（IMG-2）。
+    second.resolve('https://cdn.test/second.png');
+    await flush();
+    expect(editor.getHTML()).not.toContain('https://cdn.test/second.png');
+
+    first.resolve('https://cdn.test/first.png');
+    await flush();
+
+    const html = editor.getHTML();
+    expect(placeholders(editor)).toBe(0);
+    expect(html.indexOf('https://cdn.test/first.png')).toBeLessThan(
+      html.indexOf('https://cdn.test/second.png')
+    );
+  });
+
+  it('失败批次会释放链，不阻塞同位置的后一批', async () => {
+    const first = deferred<string>();
+    const second = deferred<string>();
+    upload = vi
+      .fn<UploadHandler>()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const editor = makeEditor({ upload: { upload }, onUploadError });
+
+    editor.commands.uploadImages([imageFile('a.png')]);
+    editor.commands.uploadImages([imageFile('b.png')]);
+    await Promise.resolve();
+
+    second.resolve('https://cdn.test/second.png');
+    await flush();
+    // A 还没落定，B 只能排队。
+    expect(editor.getHTML()).not.toContain('https://cdn.test/second.png');
+
+    first.reject(new Error('boom'));
+    await flush();
+
+    // A 失败也要放行链，否则 B 会永远卡在等 A 的那一格上。
+    expect(onUploadError).toHaveBeenCalledWith(expect.objectContaining({ code: 'failed' }));
+    expect(editor.getHTML()).toContain('https://cdn.test/second.png');
+    expect(placeholders(editor)).toBe(0);
+  });
+
   it('never starts uploads when torn down before the microtask runs', async () => {
     const editor = makeEditor({ upload: { upload } });
 
