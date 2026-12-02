@@ -67,9 +67,8 @@ onBeforeUnmount(() => {
   observer = null;
 });
 
-// Escape dismisses the panel from any phase. The prompt input owns it while
-// shown (it also stops the keystroke reaching the document), so only the
-// running / done / error phases need a global handler.
+// 非 prompt 阶段：输入框已经消失，焦点多半落回正文，面板根节点收不到按键，
+// 只能靠 window 上的处理器兜底。
 const onKey = (event: KeyboardEvent) => {
   if (event.key !== 'Escape' || state.value.phase === 'prompt') return;
   // 组字中的 Escape 是取消候选词，不是要丢弃整次生成。
@@ -80,17 +79,19 @@ const onKey = (event: KeyboardEvent) => {
   props.controller.discard();
 };
 
-// 输入框里的 Enter / Escape 直接落在面板自己的处理器上，同样要避开组字态。
+// 输入框上的 Enter 直接落在面板自己的处理器上，同样要避开组字态。
 function onEnter(event: KeyboardEvent) {
   if (isImeComposing(event)) return;
   event.preventDefault();
   props.controller.submit();
 }
 
+// prompt 阶段的 Escape 由面板根节点接住：焦点在输入框、「确定」按钮还是面板
+// 本身，按键都会冒泡到这里。组字中的 Escape 是输入法取消候选；上面新压了
+// 对话框、焦点还没来得及被抢走时，这一击归对话框。
 function onEscape(event: KeyboardEvent) {
+  if (state.value.phase !== 'prompt') return;
   if (isImeComposing(event)) return;
-  // 输入框通常在最上层，但上面新压了对话框、焦点还没来得及被抢走时，这一击
-  // 同样归对话框，别让面板抢着丢弃。
   if (!isTop(OVERLAY_ID)) return;
   event.preventDefault();
   props.controller.discard();
@@ -98,15 +99,11 @@ function onEscape(event: KeyboardEvent) {
 
 watch(
   () => state.value.open,
-  async (open) => {
+  (open) => {
     if (open) {
       lastFocused = document.activeElement as HTMLElement | null;
       push(OVERLAY_ID);
       window.addEventListener('keydown', onKey, true);
-      await nextTick();
-      if (state.value.phase !== 'prompt') {
-        panel.value!.querySelector<HTMLElement>('button:not([disabled])')!.focus();
-      }
     } else {
       pop(OVERLAY_ID);
       window.removeEventListener('keydown', onKey, true);
@@ -114,6 +111,19 @@ watch(
       lastFocused = null;
     }
   }
+);
+
+// 打开后把焦点放进面板。放在 post 刷新阶段：此时面板已经渲染，也不会撞上
+// 「刚打开就被丢弃」的中间态。prompt 任务丢弃后 phase 回到静止态，重开同类
+// 任务未必再有 phase 跃迁，所以打开这一步必须自己聚焦输入框。
+watch(
+  () => state.value.open,
+  (open) => {
+    if (!open) return;
+    if (state.value.phase === 'prompt') input.value?.focus();
+    else panel.value!.querySelector<HTMLElement>('button:not([disabled])')!.focus();
+  },
+  { flush: 'post' }
 );
 
 onBeforeUnmount(() => {
@@ -162,6 +172,7 @@ watch(
       role="dialog"
       tabindex="-1"
       :aria-label="title"
+      @keydown.esc="onEscape"
     >
       <header class="ue-ai-panel__head">
         <span v-if="state.phase === 'running'" class="ue-ai-panel__spinner" />
@@ -176,7 +187,6 @@ watch(
           class="ue-input"
           :placeholder="promptPlaceholder"
           @keydown.enter="onEnter"
-          @keydown.esc="onEscape"
         />
         <button
           type="button"

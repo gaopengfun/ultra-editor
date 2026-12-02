@@ -11,7 +11,7 @@ import {
   type Translator
 } from '@ultra-editor/core/lean';
 
-export type AIPhase = 'prompt' | 'running' | 'done' | 'error';
+export type AIPhase = 'idle' | 'prompt' | 'running' | 'done' | 'error';
 /** `insert` streams into the document; `transform` streams into a preview panel. */
 export type AIMode = 'insert' | 'transform';
 
@@ -108,7 +108,7 @@ export function useAi(
 ): AIController {
   const state = reactive<AIPanelState>({
     open: false,
-    phase: 'done',
+    phase: 'idle',
     mode: 'insert',
     task: 'continue',
     instruction: '',
@@ -399,6 +399,9 @@ export function useAi(
     lockEditor(false);
     target = null;
     state.open = false;
+    // 回到静止态。prompt 任务被丢弃后若仍停在 prompt，重开同类任务就不是一次
+    // 状态跃迁，依赖 phase 变化去聚焦输入框的逻辑会被整段跳过，按键落回正文。
+    state.phase = 'idle';
     state.text = '';
     state.instruction = '';
   }

@@ -309,6 +309,55 @@ describe('asking for an instruction', () => {
     expect(panel()).toBeNull();
   });
 
+  // 焦点移到「确定」按钮后，按键不再经过输入框；只有面板根节点（tabindex="-1"）
+  // 能把这一击接住，否则 prompt 阶段没有任何关闭路径。
+  it('closes on Escape from the confirm button', async () => {
+    setup({ provider: provider(['结果']) });
+    controller.start('write');
+    await nextTick();
+
+    await typeInstruction('写一段散文');
+    const confirm = button('确定')!;
+    confirm.focus();
+    expect(document.activeElement).toBe(confirm);
+
+    escapeOn(confirm);
+    await nextTick();
+
+    expect(panel()).toBeNull();
+  });
+
+  it('closes on Escape when the panel itself holds focus', async () => {
+    setup({ provider: provider(['结果']) });
+    controller.start('write');
+    await nextTick();
+
+    panel()!.focus();
+    escapeOn(panel()!);
+    await nextTick();
+
+    expect(panel()).toBeNull();
+  });
+
+  // 丢弃 prompt 任务后 phase 仍停在 prompt，重开同类任务时 phase 没有跃迁，
+  // 依赖 phase 变化的聚焦会被跳过，焦点落回正文。
+  it('puts the caret back in the instruction field when a prompt task is reopened', async () => {
+    setup({ provider: provider(['结果']) });
+    controller.start('write');
+    await nextTick();
+    await nextTick();
+    expect(document.activeElement).toBe(input());
+
+    escapeOn(input()!);
+    await nextTick();
+
+    controller.start('write');
+    await nextTick();
+    await nextTick();
+
+    expect(document.activeElement).toBe(input());
+  });
+
   it('ignores an Escape raised elsewhere while the prompt owns the keyboard', async () => {
     setup({ provider: provider(['结果']) });
     controller.start('write');
@@ -580,6 +629,25 @@ describe('dismissing', () => {
     expect(editor.getText()).toContain('一段生成中的文字');
 
     escapeOn(window);
+    await nextTick();
+
+    expect(panel()).toBeNull();
+    expect(editor.getHTML()).toBe(before);
+  });
+
+  // non-prompt 阶段 window 上的处理器（捕获阶段）已经丢弃了面板；同一击继续
+  // 冒泡到面板根节点时，根节点不能再丢弃一次。
+  it('does not discard twice when Escape bubbles from a button in the panel', async () => {
+    const stream = paced(['一段生成中的文字', '还没写完的部分']);
+    setup({ provider: stream.provider });
+    const before = editor.getHTML();
+
+    controller.start('continue');
+    await stream.next();
+
+    const stop = button('停止')!;
+    stop.focus();
+    escapeOn(stop);
     await nextTick();
 
     expect(panel()).toBeNull();
