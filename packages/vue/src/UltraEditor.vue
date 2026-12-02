@@ -229,7 +229,9 @@ const slash = reactive({
   index: 0,
   x: 0,
   y: 0,
-  command: null as ((item: SlashItem) => void) | null
+  command: null as ((item: SlashItem) => void) | null,
+  // suggestion 每次调用都重新量装饰节点，滚动后仍是光标的真实屏幕坐标。
+  clientRect: undefined as (() => DOMRect | null) | null | undefined
 });
 
 const GROUP_ORDER: SlashGroup[] = ['basic', 'insert', 'ai'];
@@ -247,10 +249,22 @@ function orderSlashItems(items: SlashItem[]): SlashItem[] {
 
 // Just the caret anchor. Keeping it inside the viewport is the palette's own
 // job — it is the only one that knows how tall it currently is.
+function anchorFrom(rect: DOMRect | null | undefined) {
+  return rect ? { x: rect.left, y: rect.bottom + 6 } : null;
+}
+
 function placeSlash(rect: DOMRect | null | undefined) {
-  if (!rect) return;
-  slash.x = rect.left;
-  slash.y = rect.bottom + 6;
+  const anchor = anchorFrom(rect);
+  if (!anchor) return;
+  slash.x = anchor.x;
+  slash.y = anchor.y;
+}
+
+// 滚动/缩放后面板靠这个函数重新定位：它自己只拿到屏幕点，量不出光标在文档里
+// 的新位置。装饰节点已经消失时返回 null，面板会自行关闭。
+function slashPosition(): { x: number; y: number } | null {
+  /* v8 ignore next -- suggestion 总会提供 clientRect，这里只防御类型层面的 null */
+  return anchorFrom(slash.clientRect?.());
 }
 
 // Opening and refiltering do the same work; only opening also raises the menu.
@@ -258,6 +272,7 @@ const syncSlash = (suggestion: SuggestionProps<SlashItem>) => {
   slash.items = orderSlashItems(suggestion.items);
   slash.index = 0;
   slash.command = (item: SlashItem) => suggestion.command(item);
+  slash.clientRect = suggestion.clientRect;
   placeSlash(suggestion.clientRect?.());
 };
 
@@ -290,6 +305,7 @@ const slashRender = () => ({
   onExit: () => {
     slash.visible = false;
     slash.command = null;
+    slash.clientRect = null;
   }
 });
 
@@ -1019,8 +1035,10 @@ defineExpose({
       :items="slash.items"
       :index="slash.index"
       :t="t"
+      :position="slashPosition"
       @select="onSlashSelect"
       @hover="slash.index = $event"
+      @close="slash.visible = false"
     />
 
     <UeBubbleMenu

@@ -1812,7 +1812,7 @@ describe('the table context menu', () => {
 });
 
 describe('the slash palette', () => {
-  const slashMenu = () => document.body.querySelector('.ue-slash');
+  const slashMenu = () => document.body.querySelector<HTMLElement>('.ue-slash');
   const slashItems = () =>
     Array.from(document.body.querySelectorAll<HTMLButtonElement>('.ue-slash .ue-menu__item'));
   const groups = () =>
@@ -2012,6 +2012,39 @@ describe('the slash palette', () => {
     await nextTick();
 
     expect(highlighted()).toBe('标题 3');
+  });
+
+  // 面板自己不知道光标在文档里的位置：滚动后要由持有 suggestion 的一方向它重新
+  // 要锚点，所以 UltraEditor 必须把可量测的定位函数传下去。
+  it('follows the caret when the page scrolls', async () => {
+    await openPalette();
+
+    const decoration = editor.view.dom.querySelector('[data-decoration-id]') as HTMLElement;
+    vi.spyOn(decoration, 'getBoundingClientRect').mockReturnValue({
+      left: 90,
+      top: 120,
+      right: 100,
+      bottom: 140,
+      width: 10,
+      height: 20
+    } as DOMRect);
+
+    window.dispatchEvent(new Event('scroll'));
+    await nextTick();
+    await nextTick();
+
+    expect(slashMenu()?.style.left).toBe('90px');
+    // 锚在装饰节点下方 6px。
+    expect(slashMenu()?.style.top).toBe('146px');
+  });
+
+  it('closes when the author clicks somewhere else on the page', async () => {
+    await openPalette();
+
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await nextTick();
+
+    expect(slashMenu()).toBeNull();
   });
 
   it('stays out of the way entirely when the host disables it', async () => {
