@@ -236,7 +236,9 @@ describe('columns', () => {
     editor.commands.setTextSelection(firstColumnPos());
     await flush();
 
-    expect(button('分栏').attributes('disabled')).toBeDefined();
+    // 与 slash 条目同一 `can()` 判定；禁用时标题说明原因，而不是继续写“分栏”。
+    const disabled = button('不能嵌套分栏');
+    expect(disabled.attributes('disabled')).toBeDefined();
   });
 });
 

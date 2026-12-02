@@ -74,6 +74,7 @@ export const zhCN = {
   'columns.remove': '减一栏',
   'columns.delete': '删除整行',
   'columns.pick': '插入 {n} 栏',
+  'columns.nested': '不能嵌套分栏',
 
   // table
   'table.pick': '插入 {rows} × {cols} 表格',
@@ -209,6 +210,7 @@ export const en: Messages = {
   'columns.remove': 'Remove a column',
   'columns.delete': 'Delete columns',
   'columns.pick': 'Insert {n} columns',
+  'columns.nested': 'Columns cannot be nested',
 
   'table.pick': 'Insert {rows} × {cols} table',
   'table.rowBefore': 'Insert row above',

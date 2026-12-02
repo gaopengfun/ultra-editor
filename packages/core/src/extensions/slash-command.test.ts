@@ -35,6 +35,18 @@ function pick(key: string, ai: SlashContext['ai'] = () => {}) {
   return editor;
 }
 
+/** The range covering `text` in the first text block that contains it. */
+function textRange(editor: Editor, text: string) {
+  let from = -1;
+  editor.state.doc.descendants((node, pos) => {
+    if (from !== -1 || !node.isTextblock) return;
+    const at = node.textContent.indexOf(text);
+    if (at !== -1) from = pos + 1 + at;
+  });
+  if (from === -1) throw new Error(`the document does not contain ${text}`);
+  return { from, to: from + text.length };
+}
+
 /**
  * Drives the real Suggestion plugin. The renderer is the only way into `items()`
  * and `command()` — core hands both to the adapter and never calls them itself.
@@ -321,6 +333,23 @@ describe('slash items', () => {
     expect(editor.getText()).not.toContain('/columns');
     expect(html).toContain('data-cols="2"');
     expect(html.match(/ue-column"/g)?.length).toBe(2);
+  });
+
+  it('列内执行 /columns 不删除查询文本', () => {
+    const typed = '/columns';
+    const editor = mount(
+      `<div class="ue-columns"><div class="ue-column"><p>${typed}</p></div><div class="ue-column"><p>右栏</p></div></div>`
+    );
+    const range = textRange(editor, typed);
+    editor.commands.setTextSelection(range.to);
+    const before = editor.getText();
+
+    itemFor('columns').run({ editor, range, ai: () => {} });
+
+    // 嵌套被 insertColumns 拒绝；若 deleteRange 先落地，用户输入的查询会被静默吞掉。
+    expect(editor.getText()).toContain(typed);
+    expect(editor.getText()).toBe(before);
+    expect(editor.getHTML().match(/ue-columns"/g)).toHaveLength(1);
   });
 
   it('deletes the typed slash text before inserting a horizontal rule', () => {

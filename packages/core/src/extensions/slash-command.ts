@@ -107,7 +107,12 @@ export const DEFAULT_SLASH_ITEMS: SlashItem[] = [
     labelKey: 'toolbar.columns',
     keywords: ['columns', 'card', 'fenlan'],
     icon: 'columns',
-    run: ({ editor, range }) => editor.chain().focus().deleteRange(range).insertColumns(2).run()
+    run: ({ editor, range }) => {
+      // `insertColumns` 在栏内返回 false，但同一 chain 里更早的 `deleteRange` 已经
+      // 提交——查询文本会被吞掉，且什么都不插入。先探测能力，不可行就原样保留。
+      if (!editor.can().insertColumns(2)) return false;
+      editor.chain().focus().deleteRange(range).insertColumns(2).run();
+    }
   },
   {
     key: 'hr',
