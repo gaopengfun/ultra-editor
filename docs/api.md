@@ -161,7 +161,7 @@ lowlight.register('typescript', typescript);
 // <UltraEditor :lowlight="lowlight" />
 ```
 
-> 示例里的 `highlight.js` 不是本 SDK 的直接依赖（lowlight 只在内部使用它），消费方需要自行安装：`pnpm add highlight.js`。
+> 示例里的 `highlight.js` 不是本 SDK 的直接依赖：SDK 只直接依赖 lowlight，highlight.js 是它的传递依赖。消费方需要自行安装：`pnpm add highlight.js`。
 
 自己组装扩展时，这两步对应 core 导出的 `loadCommonLanguages(lowlight)` 与 `refreshCodeHighlighting(editor)` —— 后者用来重绘语法到位之前就已经画出来的代码块（lowlight 插件只在文档变化时才重算高亮）。
 

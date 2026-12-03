@@ -27,7 +27,7 @@ export interface UltraEditorAIProps {
   provider?: AIProvider | null;
   /** Actions offered on the selection bubble. Defaults to the full set. */
   tasks?: AITask[];
-  /** `/` palette. On by default whenever a provider is present. */
+  /** `/` 命令面板。默认开启；无 provider 时只隐藏 AI 分组，普通块命令仍可用。 */
   slash?: boolean;
   slashItems?: SlashItem[];
   /** Idle autocomplete. Off by default — it spends tokens without being asked. */

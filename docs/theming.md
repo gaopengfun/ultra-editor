@@ -111,7 +111,7 @@ background: rgb(var(--ue-primary-rgb) / 8%);
 ```css
 :root {
   --ue-primary: var(--md-primary);
-  /* Material 的 --md-primary-rgb 通常是逗号分隔，不能直接 alias；
+  /* 如果你的设计系统里 --xxx-rgb 是逗号分隔，不能直接 alias；
      这里必须按上文写成空格分隔的裸通道值 */
   --ue-primary-rgb: 81 165 220;
   --ue-on-primary: var(--md-on-primary);
