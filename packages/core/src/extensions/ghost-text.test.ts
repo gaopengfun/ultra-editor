@@ -296,6 +296,36 @@ describe('GhostText guards', () => {
     expect(ghostEl(editor)).toBeNull();
   });
 
+  it('abandons a queued request when the editor turns read-only before it fires', async () => {
+    const { provider, stream } = fake(['续写']);
+    editor = makeEditor(provider);
+
+    editor.commands.setTextSelection(endOf(editor));
+    // `setEditable` 不产生事务，update 不会被调用；只有请求起步时的复检能拦住它。
+    editor.setEditable(false);
+    await settle();
+
+    expect(stream).not.toHaveBeenCalled();
+    expect(ghostEl(editor)).toBeNull();
+  });
+
+  it('stops an in-flight request when the editor turns read-only mid-stream', async () => {
+    const { provider } = fake(['续写', '内容', '还有']);
+    editor = makeEditor(provider);
+
+    editor.commands.setTextSelection(endOf(editor));
+    await vi.advanceTimersByTimeAsync(DELAY + GAP);
+    expect(ghostSuggestion(editor.state)?.text).toBe('续写');
+
+    // 请求在途时切只读同样不产生事务，只能靠每个分片应用前的复检发现。
+    editor.setEditable(false);
+    await settle();
+
+    // 只读后不能再应用分片；已显示的灰字也要清掉，否则 Tab 能往只读文档里插字。
+    expect(ghostSuggestion(editor.state)).toBeNull();
+    expect(ghostEl(editor)).toBeNull();
+  });
+
   it('does not suggest without a provider', async () => {
     editor = makeEditor(null);
 
@@ -594,6 +624,33 @@ describe('GhostText failures', () => {
     expect(ghostEl(editor)).toBeNull();
     expect(press(editor, 'Tab')).toBe(false);
     expect(editor.getHTML()).toBe(CONTENT);
+  });
+
+  it('ignores a late failure from a request that a newer one replaced', async () => {
+    let call = 0;
+    const provider: AIProvider = {
+      async *stream() {
+        call += 1;
+        if (call === 1) {
+          // 旧请求故意无视 abort、更晚才失败：它的 catch 不能动新请求的建议。
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          throw new Error('迟到失败');
+        }
+        yield '新建议';
+      }
+    };
+    editor = makeEditor(provider);
+
+    editor.commands.setTextSelection(endOf(editor));
+    await vi.advanceTimersByTimeAsync(DELAY); // 旧请求已在途
+    editor.commands.insertContent('新'); // 旧请求作废，新请求排队
+    await vi.advanceTimersByTimeAsync(DELAY + GAP); // 新请求已显示建议
+    expect(ghostSuggestion(editor.state)?.text).toBe('新建议');
+
+    await vi.advanceTimersByTimeAsync(300); // 旧请求此刻才抛错
+
+    expect(ghostSuggestion(editor.state)?.text).toBe('新建议');
+    expect(ghostEl(editor)).not.toBeNull();
   });
 
   it('stays quiet when a failure lands after the editor is destroyed', async () => {

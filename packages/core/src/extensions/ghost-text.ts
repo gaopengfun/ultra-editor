@@ -194,9 +194,23 @@ export const GhostText = Extension.create<GhostTextOptions>({
             controller = undefined;
           };
 
+          const clearSuggestion = (editorView: EditorView) => {
+            // destroy 会先经 cancel() 清掉 controller，所以能走到这里的请求都
+            // 还活着；这个判断只是挡住已销毁 view 的最后一道防线。
+            /* v8 ignore if -- destroy 已把 controller 置空，正常不可达 */
+            if (!editorView.isDestroyed) {
+              editorView.dispatch(
+                editorView.state.tr.setMeta(ghostKey, { clear: true } satisfies GhostMeta)
+              );
+            }
+          };
+
           const request = async (editorView: EditorView) => {
             const provider = resolveProvider(options.provider);
             if (!provider || !resolveToggle(options.enabled)) return;
+            // 只读可能在计时器排队之后才切换：`setEditable` 不产生事务，view 的
+            // update 不会被调用，只有这里再读一次才拦得住这次请求。
+            if (!editorView.editable) return;
             if (!shouldSuggest(editorView.state, options.minChars)) return;
 
             const pos = editorView.state.selection.from;
@@ -208,8 +222,9 @@ export const GhostText = Extension.create<GhostTextOptions>({
             );
             if (!context.trim()) return;
 
-            controller = new AbortController();
-            const signal = controller.signal;
+            const requestController = new AbortController();
+            controller = requestController;
+            const signal = requestController.signal;
             let text = '';
 
             try {
@@ -223,6 +238,14 @@ export const GhostText = Extension.create<GhostTextOptions>({
                 signal
               )) {
                 if (signal.aborted) return;
+                // 请求在途时切只读同样不产生事务，view 的 update 不会被调用；
+                // 只能在这里复检：中止请求，并把已经显示的分片清掉，否则只读
+                // 文档里会留下一条 Tab 就能插入的建议。
+                if (!editorView.editable) {
+                  cancel();
+                  clearSuggestion(editorView);
+                  return;
+                }
                 text += chunk;
 
                 // The document may have moved on while the model was thinking.
@@ -240,15 +263,14 @@ export const GhostText = Extension.create<GhostTextOptions>({
                 );
               }
             } catch (error) {
-              if (!isAbortError(error)) {
+              // 旧请求被新请求取代后，它的迟到失败不再属于当前请求：既不能
+              // 中止当前请求，也不能清掉新请求已经显示的建议。只有仍持有
+              // controller 的请求才处理自己的失败。
+              if (!isAbortError(error) && controller === requestController) {
                 // 失败的建议不能留在屏幕上：已经流出的半截文本必须清掉，
                 // 否则 Tab 会把不完整的内容插进正文。
                 cancel();
-                if (!editorView.isDestroyed) {
-                  editorView.dispatch(
-                    editorView.state.tr.setMeta(ghostKey, { clear: true } satisfies GhostMeta)
-                  );
-                }
+                clearSuggestion(editorView);
               }
             }
           };
