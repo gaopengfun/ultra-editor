@@ -124,6 +124,22 @@ const editor = new Editor({
 | `ai`                                  | `{ provider, slash, ghostText }`                        |
 | `features`                            | `{ image, columns, table, codeBlock, color, markdown }`，默认全开 |
 
+#### 别以 `editable: false` 构造，再切成可编辑
+
+上游 `@tiptap/extension-table` 只在创建视图时求值一次
+`resizable && editor.isEditable`（`addProseMirrorPlugins`），据此决定是否注册
+`columnResizing` 插件。所以用 `editable: false` 构造 `Editor`、之后再
+`setEditable(true)`，列宽拖拽不会恢复——插件从未注册，也没有补注册的入口。
+
+core-only 宿主有两种规避方式：
+
+- 一律以 `editable: true` 构造，视图创建后（如 `onMount` 回调里）再
+  `editor.setEditable(真实值)`；
+- 确需从只读切到可编辑时，销毁并重建 `Editor`。
+
+`<UltraEditor>` 已自动规避：它始终以可编辑构造，视图就绪后再同步 `editable` prop，
+调用方无需处理。
+
 core 默认入口同步包含 lowlight 的 common 语言集（37 种主流语言）；lean 子路径不注册任何语言，由调用方自己决定：
 
 ```ts
