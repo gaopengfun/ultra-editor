@@ -40,6 +40,8 @@ export interface UltraKitAIOptions {
   /**
    * The `/` palette. It needs a renderer from the framework adapter, but its
    * non-AI commands remain available without a provider.
+   *
+   * 默认 `hasAI` 要求 provider 与 onAI 同时存在；宿主自定义 hasAI 优先。
    */
   slash?: Partial<SlashCommandOptions>;
   /** Idle autocomplete. Off unless explicitly enabled because it spends tokens unprompted. */

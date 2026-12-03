@@ -11,6 +11,7 @@ export interface OpenAIProviderOptions {
   /** Defaults to OpenAI. Any OpenAI-compatible endpoint works: DeepSeek, Kimi, Ollama, vLLM. */
   baseURL?: string;
   model?: string;
+  /** 不设置时不发送该字段（交给服务端默认）；需要固定温度请显式传入。 */
   temperature?: number;
   maxTokens?: number;
   headers?: Record<string, string>;
