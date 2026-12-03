@@ -54,11 +54,10 @@ export interface UltraKitAIOptions {
 }
 
 /**
- * `fetchImage` 只服务于旋转 / 裁切这类界面交互，而核心扩展没有任何一个读取它。
- * 从 kit 选项里去掉，宿主就不会误以为在这里配置能生效；Vue 组件的同名 prop 仍然
- * 接受它（见 `UploadOptions`）。
+ * @deprecated 保留它只是为了兼容既有导入；1.x 内不能收窄公开类型。`createUltraKit`
+ *   不读取 `fetchImage`（core 扩展不会发起旋转 / 裁切），真正使用它的是 Vue 组件。
  */
-export type KitUploadOptions = Omit<UploadOptions, 'fetchImage'>;
+export type KitUploadOptions = UploadOptions;
 
 export interface UltraKitOptions {
   /** Empty-document hint. Defaults to the locale's placeholder string. */
@@ -68,7 +67,7 @@ export interface UltraKitOptions {
   /** Live translator supplied by a framework adapter when locale can change at runtime. */
   translator?: () => Translator;
   /** Image upload seam. Without an upload handler, images are stored as data URLs. */
-  upload?: KitUploadOptions;
+  upload?: UploadOptions;
   /** Called when an upload is rejected or fails, so the host can surface it. */
   onUploadError?: (error: UploadError) => void;
   /** Pre-configured syntax highlighter. The full entry defaults to lowlight's common set. */

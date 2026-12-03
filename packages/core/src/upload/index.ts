@@ -17,9 +17,11 @@ export interface UploadOptions {
   /** Upload a blob, return its public URL. Defaults to an in-memory data URL. */
   upload?: UploadHandler;
   /**
-   * Fetch an image back as a blob for rotate / crop re-encoding. Defaults to a
-   * same-origin `fetch`. Only the Vue component's chrome reads this — no core
-   * extension does, so `createUltraKit` does not accept it (see `KitUploadOptions`).
+   * 取回原图用于旋转 / 裁切后重新编码，默认走同源 `fetch`。
+   *
+   * @deprecated `createUltraKit` 不读取这个字段——core 扩展不会发起旋转 / 裁切；
+   *   真正使用它的是 Vue 组件 `UltraEditor` 的同名 prop。kit 类型在 1.x 内保留
+   *   它只是为了不破坏既有调用方，传入不会生效。
    */
   fetchImage?: ImageFetcher;
   /** Reject anything larger, in bytes. Default 5 MB. */

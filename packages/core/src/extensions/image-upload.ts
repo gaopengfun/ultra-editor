@@ -322,12 +322,17 @@ function safeOnError(options: ImageUploadOptions, error: UploadError): void {
   }
 }
 
-/** 过滤掉不支持或超限的文件，并逐个上报；返回可上传的文件与格式化的上限。 */
+/** 读取动态上限。getter 是宿主代码，晚绑定期间可能抛错，由调用方兜底。 */
+function resolveMaxSize(options: ImageUploadOptions): number {
+  return typeof options.maxSize === 'function' ? options.maxSize() : options.maxSize;
+}
+
+/** 过滤掉不支持或超限的文件，并逐个上报；上限由调用方解析好传入，避免 getter 求值两次。 */
 function filterUploadFiles(
   files: File[],
-  options: ImageUploadOptions
+  options: ImageUploadOptions,
+  maxSize: number
 ): { accepted: File[]; max: string } {
-  const maxSize = typeof options.maxSize === 'function' ? options.maxSize() : options.maxSize;
   const max = formatSize(maxSize);
   const accepted = files.filter((file) => {
     if (!isAcceptedFile(file, options.accept)) {
@@ -343,9 +348,33 @@ function filterUploadFiles(
   return { accepted, max };
 }
 
+/**
+ * 动态上限解析失败（getter 还未就绪或直接抛错）：不能把异常抛进 paste / drop
+ * 的事件回调，也不能留下占位符。按文件类型逐个上报后放弃这一批。
+ */
+function reportUnresolved(files: File[], options: ImageUploadOptions): void {
+  files.forEach((file) => {
+    safeOnError(options, {
+      code: isAcceptedFile(file, options.accept) ? 'failed' : 'unsupported',
+      file,
+      size: formatSize(file.size),
+      max: ''
+    });
+  });
+}
+
 /** 位置已随同 tick 的后续事务消失：不硬插，按失败上报（NEW-10）。 */
 function reportUnplaceable(files: File[], options: ImageUploadOptions): void {
-  const { accepted, max } = filterUploadFiles(files, options);
+  let maxSize: number;
+  try {
+    maxSize = resolveMaxSize(options);
+  } catch {
+    // 落盘前宿主撤回了 getter：同样不能抛到 flush 链上，否则同位置的后一批
+    // 会永远等不到这一格。
+    reportUnresolved(files, options);
+    return;
+  }
+  const { accepted, max } = filterUploadFiles(files, options, maxSize);
   accepted.forEach((file) => {
     safeOnError(options, { code: 'failed', file, size: formatSize(file.size), max });
   });
@@ -357,7 +386,17 @@ function startUploads(
   options: ImageUploadOptions,
   pos: number
 ): void {
-  const { accepted, max } = filterUploadFiles(files, options);
+  let maxSize: number;
+  let concurrency: number;
+  try {
+    // 必须在 dispatch 占位符之前解析：getter 抛错时文档里不能留下任何占位符。
+    maxSize = resolveMaxSize(options);
+    concurrency = resolveUploadConcurrency(options.concurrency);
+  } catch {
+    reportUnresolved(files, options);
+    return;
+  }
+  const { accepted, max } = filterUploadFiles(files, options, maxSize);
   if (!accepted.length) return;
 
   const entries = accepted.map((file, index) => ({
@@ -429,8 +468,8 @@ function startUploads(
       await finishUpload(view, entry, batch, options, max);
     }
   };
-  const concurrency = Math.min(resolveUploadConcurrency(options.concurrency), entries.length);
-  void Promise.all(Array.from({ length: concurrency }, () => worker()));
+  const workers = Math.min(concurrency, entries.length);
+  void Promise.all(Array.from({ length: workers }, () => worker()));
 }
 
 interface UploadEntry {

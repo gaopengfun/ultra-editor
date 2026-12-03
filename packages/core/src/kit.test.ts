@@ -429,12 +429,16 @@ describe('upload plumbing', () => {
     ).not.toThrow();
   });
 
-  it('does not accept a fetchImage in the core kit — only the Vue chrome reads it', () => {
-    const build = () =>
-      // @ts-expect-error fetchImage 属于 Vue 组件的旋转 / 裁切路径，core kit 不读取
-      createUltraKit({ upload: { fetchImage: async () => new Blob() } });
+  it('accepts a fetchImage for source compatibility but never reads it', () => {
+    // 1.x 内不能收窄公开类型：既有调用方传了 `fetchImage` 也必须继续编译。
+    // 它属于 Vue 组件的旋转 / 裁切路径，core kit 不会把它交给任何扩展。
+    const fetchImage = async () => new Blob();
+    const options = optionsOf<Record<string, unknown>>(
+      createUltraKit({ upload: { fetchImage } }),
+      'imageUpload'
+    );
 
-    expect(build).not.toThrow();
+    expect(options).not.toHaveProperty('fetchImage');
   });
 });
 
