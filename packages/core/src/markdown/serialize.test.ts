@@ -28,6 +28,23 @@ function roundTrip(markdown: string): string {
   return out;
 }
 
+/** 文档里的字面文本 → Markdown。从节点构造，避免 HTML 转义把被测文本提前改写。 */
+function markdownOfText(text: string): string {
+  const element = document.createElement('div');
+  document.body.appendChild(element);
+  const editor = new Editor({
+    element,
+    extensions: createUltraKit(),
+    content: {
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text }] }]
+    }
+  });
+  const markdown = docToMarkdown(editor.state.doc);
+  editor.destroy();
+  return markdown;
+}
+
 describe('document to markdown', () => {
   it('writes headings, paragraphs and rules', () => {
     expect(toMarkdown('<h1>标题</h1><p>正文</p><hr>')).toBe('# 标题\n\n正文\n\n---');
@@ -82,6 +99,37 @@ describe('document to markdown', () => {
     expect(markdownToHTML(toMarkdown('<p>~~~</p><p>后面的正文</p>'))).toBe(
       '<p>~~~</p><p>后面的正文</p>'
     );
+  });
+
+  it('escapes literal text the parser would read back as an entity', () => {
+    // 字面文本 `&amp;` 不是 Markdown 实体；不转义的话源码模式一进一出就被解码成 `&`。
+    // 只把“实体语法”的起始 `&` 写成 `&amp;`，再解析一层正好还原字面序列。
+    expect(markdownOfText('&amp;')).toBe('&amp;amp;');
+    expect(markdownOfText('&lt;')).toBe('&amp;lt;');
+    expect(markdownOfText('&copy;')).toBe('&amp;copy;');
+    expect(markdownOfText('AT&amp;T')).toBe('AT&amp;amp;T');
+    expect(markdownOfText('&#65;')).toBe('&amp;#65;');
+    expect(markdownOfText('&#x41;')).toBe('&amp;#x41;');
+
+    // 不构成实体语法的 `&` 保持原样，不制造无谓的转义噪声。
+    expect(markdownOfText('a & b')).toBe('a & b');
+    expect(markdownOfText('x &amp y')).toBe('x &amp y');
+  });
+
+  it('round-trips literal entity-like text through markdown', () => {
+    for (const text of [
+      '&amp;',
+      '&lt;',
+      '&copy;',
+      'AT&amp;T',
+      '&#65;',
+      '&#x41;',
+      'a & b',
+      'x &amp y'
+    ]) {
+      const markdown = markdownOfText(text);
+      expect(roundTrip(markdown)).toBe(markdown);
+    }
   });
 
   it('still writes a real strikethrough, tildes in its text and all', () => {

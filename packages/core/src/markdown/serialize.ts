@@ -1,4 +1,5 @@
 import type { Mark, Node as ProseMirrorNode } from '@tiptap/pm/model';
+import { ENTITY_PATTERN } from './parse';
 
 /**
  * ProseMirror document → Markdown.
@@ -22,6 +23,15 @@ import type { Mark, Node as ProseMirrorNode } from '@tiptap/pm/model';
  */
 const INLINE_ESCAPE = /([\\`*_[\]~])/g;
 
+/**
+ * 与解析器共用的实体语法（见 `parse.ts`）。
+ *
+ * 命中的 `&` 是字面文本里“看起来像实体”的起始：不转义的话，源码模式再解析时
+ * 会把它解码成对应字符（`&amp;` → `&`），一进一出就丢字符。普通 `&` 不匹配，
+ * 不制造无谓的转义噪声。代码段不走 `escapeInline`，link destination 也不走它。
+ */
+const ENTITY_REFERENCE = new RegExp(ENTITY_PATTERN, 'g');
+
 /** Markdown that only bites at the start of a line. */
 const LEADING_SYMBOL = /^(\s*)([#>+\-|])/;
 const LEADING_NUMBER = /^(\s*)(\d+)([.)])/;
@@ -36,7 +46,9 @@ const LEADING_NUMBER = /^(\s*)(\d+)([.)])/;
 const HEADING_TRAILING_HASH = /(^|[ \t])#+$/;
 
 function escapeInline(text: string): string {
-  return text.replace(INLINE_ESCAPE, '\\$1');
+  return text
+    .replace(ENTITY_REFERENCE, (match) => `&amp;${match.slice(1)}`)
+    .replace(INLINE_ESCAPE, '\\$1');
 }
 
 /**

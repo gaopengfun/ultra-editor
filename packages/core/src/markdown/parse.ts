@@ -80,11 +80,24 @@ const NAMED_ENTITIES: Readonly<Record<string, string>> = {
   cent: '¢',
   pound: '£',
   yen: '¥',
-  euro: '€'
+  euro: '€',
+  // HTML5 给这几个常用实体保留了大写别名；混合大小写（`&Amp;`）不在规范内。
+  AMP: '&',
+  LT: '<',
+  GT: '>',
+  QUOT: '"',
+  COPY: '©',
+  REG: '®'
 };
 
-/** `&#123;` / `&#x7B;` / `&amp;` 三种引用；名字长度以 HTML 规范的 31 字符为界。 */
-const ENTITY = /&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([A-Za-z][A-Za-z0-9]{1,31}));/g;
+/**
+ * `&#123;` / `&#x7B;` / `&amp;` 三种引用；名字长度以 HTML 规范的 31 字符为界。
+ *
+ * 导出源码供序列化器复用：它要把字面实体文本的 `&` 写成 `&amp;`，判定口径必须
+ * 和解析器完全一致，否则源码模式一进一出就会丢字符。
+ */
+export const ENTITY_PATTERN = String.raw`&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([A-Za-z][A-Za-z0-9]{1,31}));`;
+const ENTITY = new RegExp(ENTITY_PATTERN, 'g');
 
 /**
  * 解码正文里的实体引用，解出的字符各自冻结成占位符。

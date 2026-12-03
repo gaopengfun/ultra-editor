@@ -201,6 +201,12 @@ describe('inline markdown safety', () => {
 });
 
 describe('inline markdown entities', () => {
+  it('decodes the legacy uppercase named entities', () => {
+    // HTML5 只给这几个常用实体保留了大写别名；混合大小写不算。
+    expect(inlineToHTML('&AMP; &LT; &GT; &QUOT; &COPY; &REG;')).toBe('&amp; &lt; &gt; &quot; © ®');
+    expect(inlineToHTML('&Amp;')).toBe('&amp;Amp;');
+  });
+
   it('decodes named entities', () => {
     // 输出仍是转义后的 HTML：`&amp;` 显示成 `&`，与旧行为（显示字面 `&amp;`）的区别
     // 在于这里只有一层转义。
@@ -259,8 +265,10 @@ describe('inline markdown entities', () => {
     expect(inlineToHTML('&#42;x&#42;')).toBe('*x*');
   });
 
-  it('settles to the same HTML when the decoded text is written back', () => {
-    // 序列化器不过度转义 `&`，所以 `&amp;` 与字面 `&` 读回同一份 HTML。
+  it('decodes the source entity once, matching the literal character', () => {
+    // Markdown 源文本里的 `&amp;` 按 CommonMark 解码成 `&`，与直接写 `&` 等价；
+    // 字面实体文本（用户就是要看到 `&amp;` 五个字符）的往返护栏在
+    // serialize.test.ts 的全链路用例里。
     expect(inlineToHTML('a &amp; b')).toBe(inlineToHTML('a & b'));
     expect(inlineToHTML('&#38;')).toBe('&amp;');
   });
