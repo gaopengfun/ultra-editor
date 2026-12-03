@@ -262,6 +262,9 @@ describe('block markdown', () => {
     // 一段普通文字后面多出一个 `-` 或 `1.` 就会凭空拆出列表。
     expect(markdownToHTML('正文\n-')).toBe('<p>正文\n-</p>');
     expect(markdownToHTML('正文\n*')).toBe('<p>正文\n*</p>');
+    expect(markdownToHTML('正文\n+')).toBe('<p>正文\n+</p>');
+    // 标记后只有空白也是空项，同样不能打断段落。
+    expect(markdownToHTML('正文\n- ')).toBe('<p>正文\n-</p>');
     expect(markdownToHTML('正文\n1.')).toBe('<p>正文\n1.</p>');
     // 引用里的惰性续行同理：空标记不结束引用。
     expect(markdownToHTML('> a\n*')).toBe('<blockquote><p>a\n*</p></blockquote>');

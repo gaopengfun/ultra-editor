@@ -243,6 +243,18 @@ function serializeTable(node: ProseMirrorNode): string {
 }
 
 /**
+ * 嵌套列表的首项是否以空段落开头？
+ *
+ * 空标记无法打断段落（CommonMark），解析器会把它并进父项的惰性续行，`-` 就
+ * 变成父项正文。所以这种嵌套列表必须与父项正文之间留一个空行——空行后的
+ * 空标记走 afterBlank 路径，仍能开出一个新的嵌套列表项。
+ */
+function startsWithEmptyItem(list: ProseMirrorNode): boolean {
+  const block = list.firstChild?.firstChild;
+  return block?.type.name === 'paragraph' && block.content.size === 0;
+}
+
+/**
  * One list item's contents.
  *
  * Blocks are separated by a blank line as usual, except for a nested list, which
@@ -265,13 +277,16 @@ function serializeListItem(item: ProseMirrorNode, depth: number): string {
     const nested = child.type.name === 'bulletList' || child.type.name === 'orderedList';
     // 嵌套列表直接接在父项后面（空行会让该项变成松散项）。例外是以非 1 开头
     // 的有序列表：没有空行时，解析器会把标记当成段落正文，因为非 1 的项
-    // 无法打断段落。
-    const startsMidway = child.type.name === 'orderedList' && (child.attrs.start as number) !== 1;
+    // 无法打断段落；首项为空的嵌套列表同理。
+    const needsBlank =
+      nested &&
+      ((child.type.name === 'orderedList' && (child.attrs.start as number) !== 1) ||
+        startsWithEmptyItem(child));
     if (!out) {
       // 首段为空时这个换行让 `prefixLines` 把空行写成只有标记的一行。
       out = emptyFirstPending ? `\n${block}` : block;
     } else {
-      out = `${out}${nested && !startsMidway ? '\n' : '\n\n'}${block}`;
+      out = `${out}${nested && !needsBlank ? '\n' : '\n\n'}${block}`;
     }
   });
   return out;

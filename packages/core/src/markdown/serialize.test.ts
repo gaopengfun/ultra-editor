@@ -185,6 +185,24 @@ describe('document to markdown', () => {
     expect(roundTrip('-\n  - b')).toBe('-\n  - b');
   });
 
+  it('separates a nested list whose first item is empty with a blank line', () => {
+    // 空标记不能打断段落：紧贴父项正文写成 `- a\n  -` 时，`-` 会被读成段落
+    // 的惰性续行、嵌套空项整个丢失。空行后的空标记才能开出一个新的嵌套项。
+    const html = '<ul><li><p>a</p><ul><li><p></p></li></ul></li></ul>';
+    expect(toMarkdown(html)).toBe('- a\n\n  -');
+    expect(markdownToHTML('- a\n\n  -')).toBe('<ul><li>a<ul><li></li></ul></li></ul>');
+    expect(roundTrip('- a\n\n  -')).toBe('- a\n\n  -');
+  });
+
+  it('keeps the items after an empty first nested item', () => {
+    const html = '<ul><li><p>a</p><ul><li><p></p></li><li><p>b</p></li></ul></li></ul>';
+    expect(toMarkdown(html)).toBe('- a\n\n  -\n  - b');
+    expect(markdownToHTML('- a\n\n  -\n  - b')).toBe(
+      '<ul><li>a<ul><li></li><li>b</li></ul></li></ul>'
+    );
+    expect(roundTrip('- a\n\n  -\n  - b')).toBe('- a\n\n  -\n  - b');
+  });
+
   it('keeps an image after an empty leading paragraph inside the item', () => {
     expect(toMarkdown('<ul><li><p></p><img src="/a.png"></li></ul>')).toBe('-\n  ![](/a.png)');
     expect(markdownToHTML('-\n  ![](/a.png)')).toBe(
