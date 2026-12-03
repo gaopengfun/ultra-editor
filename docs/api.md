@@ -49,7 +49,7 @@ Markdown 源码模式之前，待发的值都会立刻冲刷出去，不会丢�
 interface UltraEditorAIProps {
   provider?: AIProvider | null; // 不传则所有 AI 界面隐藏
   tasks?: AITask[]; // 气泡菜单里提供哪些动作，默认全部
-  slash?: boolean; // `/` 命令面板，默认 true（有 provider 时）
+  slash?: boolean; // `/` 命令面板，默认 true；无 provider 时 AI 组隐藏，普通块命令仍可用
   slashItems?: SlashItem[]; // 自定义命令列表
   ghostText?: boolean; // 幽灵补全，默认 false
   ghostDelay?: number; // 停止输入多久后请求补全，默认 800ms
@@ -160,6 +160,8 @@ const lowlight = createLowlight();
 lowlight.register('typescript', typescript);
 // <UltraEditor :lowlight="lowlight" />
 ```
+
+> 示例里的 `highlight.js` 不是本 SDK 的直接依赖（lowlight 只在内部使用它），消费方需要自行安装：`pnpm add highlight.js`。
 
 自己组装扩展时，这两步对应 core 导出的 `loadCommonLanguages(lowlight)` 与 `refreshCodeHighlighting(editor)` —— 后者用来重绘语法到位之前就已经画出来的代码块（lowlight 插件只在文档变化时才重算高亮）。
 

@@ -251,11 +251,6 @@
   flex: 1;
 }
 
-.ue-menu__hint {
-  font-size: 11px;
-  color: var(--ue-text-muted);
-}
-
 .ue-menu__check {
   width: 15px;
   height: 15px;
@@ -1109,7 +1104,9 @@
   .ultra-editor *,
   .ue-menu,
   .ue-dialog,
-  .ue-toast {
+  .ue-toast,
+  .ue-ai-panel,
+  .ue-ai-panel * {
     transition: none !important;
     animation-duration: 0.01ms !important;
   }
