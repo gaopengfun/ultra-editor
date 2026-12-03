@@ -64,6 +64,13 @@ function closeColor() {
   void nextTick(() => colorRow.value?.focus());
 }
 
+// 颜色行是面板的触发器，外部点击又把它当「内部」豁免；只置 true 的话第二次
+// 点击等于重新打开，面板永远收不起来。
+function toggleColor() {
+  if (colorOpen.value) closeColor();
+  else openColor();
+}
+
 function setColor(color: string) {
   emit('set-color', color);
   emit('close');
@@ -142,7 +149,7 @@ watch(
       role="menuitem"
       aria-haspopup="dialog"
       :aria-expanded="colorOpen"
-      @click="openColor"
+      @click="toggleColor"
       @keydown.right.prevent="openColor"
     >
       <UeIcon name="palette" />

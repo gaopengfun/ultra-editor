@@ -75,37 +75,42 @@ function pick(row: number, col: number) {
       <UeIcon :name="icon" />
     </button>
 
-    <div
-      v-if="open"
-      :ref="setPanel"
-      class="ue-popover__panel"
-      :style="{ left: position.left + 'px', top: position.top + 'px' }"
-      @mouseleave="hovered = { rows: 0, cols: 0 }"
-    >
+    <!-- 面板是 `position: fixed`。若留在触发器旁边，祖先的 transform / filter /
+         contain 会让 fixed 相对祖先定位，锚点坐标整体偏移；Teleport 到 body
+         才能保证它按视口坐标摆放。 -->
+    <Teleport to="body">
       <div
-        class="ue-grid"
-        :style="{ gridTemplateColumns: `repeat(${cols}, 16px)` }"
-        role="grid"
-        :aria-label="title"
+        v-if="open"
+        :ref="setPanel"
+        class="ue-popover__panel"
+        :style="{ left: position.left + 'px', top: position.top + 'px' }"
+        @mouseleave="hovered = { rows: 0, cols: 0 }"
       >
-        <template v-for="row in rows" :key="row">
-          <button
-            v-for="col in cols"
-            :key="`${row}-${col}`"
-            type="button"
-            class="ue-grid__cell"
-            :class="{ 'is-on': isOn(row, col) }"
-            :aria-label="hint({ rows: row, cols: col })"
-            @mouseenter="hovered = { rows: row, cols: col }"
-            @mousedown.prevent
-            @click="pick(row, col)"
-          />
-        </template>
-      </div>
+        <div
+          class="ue-grid"
+          :style="{ gridTemplateColumns: `repeat(${cols}, 16px)` }"
+          role="grid"
+          :aria-label="title"
+        >
+          <template v-for="row in rows" :key="row">
+            <button
+              v-for="col in cols"
+              :key="`${row}-${col}`"
+              type="button"
+              class="ue-grid__cell"
+              :class="{ 'is-on': isOn(row, col) }"
+              :aria-label="hint({ rows: row, cols: col })"
+              @mouseenter="hovered = { rows: row, cols: col }"
+              @mousedown.prevent
+              @click="pick(row, col)"
+            />
+          </template>
+        </div>
 
-      <div class="ue-grid__label">
-        {{ hovered.cols ? hint(hovered) : title }}
+        <div class="ue-grid__label">
+          {{ hovered.cols ? hint(hovered) : title }}
+        </div>
       </div>
-    </div>
+    </Teleport>
   </span>
 </template>

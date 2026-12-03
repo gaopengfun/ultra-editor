@@ -69,6 +69,10 @@ function mountToolbar(
 const button = (title: string) => wrapper.get(`button[title="${title}"]`);
 /** `get` throws when the button is missing, so asking whether it is there needs `find`. */
 const findButton = (title: string) => wrapper.find(`button[title="${title}"]`);
+/** 网格面板 Teleport 到 body，`wrapper` 里查不到它的格子。 */
+const gridCells = () => document.body.querySelectorAll('.ue-grid__cell');
+const gridCell = (label: string) =>
+  document.body.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
 
 beforeEach(() => {
   document.body.innerHTML = '';
@@ -218,9 +222,9 @@ describe('columns', () => {
 
   it('inserts the number of columns the grid offers', async () => {
     await button('分栏').trigger('click');
-    expect(wrapper.findAll('.ue-grid__cell')).toHaveLength(MAX_COLUMNS);
+    expect(gridCells()).toHaveLength(MAX_COLUMNS);
 
-    await wrapper.get('[aria-label="插入 3 栏"]').trigger('click');
+    gridCell('插入 3 栏').click();
     await flush();
 
     const html = editor.getHTML();
@@ -232,7 +236,7 @@ describe('columns', () => {
     expect(button('分栏').attributes('disabled')).toBeUndefined();
 
     await button('分栏').trigger('click');
-    await wrapper.get('[aria-label="插入 2 栏"]').trigger('click');
+    gridCell('插入 2 栏').click();
     editor.commands.setTextSelection(firstColumnPos());
     await flush();
 
@@ -245,7 +249,7 @@ describe('columns', () => {
 describe('table', () => {
   it('inserts the picked grid with a header row, and refuses to nest', async () => {
     await button('表格').trigger('click');
-    await wrapper.get('[aria-label="插入 3 × 4 表格"]').trigger('click');
+    gridCell('插入 3 × 4 表格').click();
     await flush();
 
     const html = editor.getHTML();

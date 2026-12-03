@@ -519,6 +519,28 @@ describe('placement', () => {
     expect(panel()).toBeNull();
   });
 
+  // 面板尺寸不变、只是窗口变小：ResizeObserver 不会触发，不补 window resize
+  // 就会把底栏按钮留在视口外。
+  it('re-places itself when the window resizes', async () => {
+    setup({ provider: provider(['润色后的正文']) });
+    controller.start('continue');
+    await settled();
+    await nextTick();
+
+    // jsdom 里测量值是 0×0，只有锚点本身参与夹取。
+    controller.state.anchor = { x: 900, y: 700 };
+    // `place()` 先 await 一个 tick 再写位置，渲染还要再落一帧。
+    await vi.waitFor(() => expect(panel()?.style.left).toBe('900px'));
+    expect(panel()?.style.top).toBe('700px');
+
+    vi.stubGlobal('innerWidth', 400);
+    vi.stubGlobal('innerHeight', 300);
+    window.dispatchEvent(new Event('resize'));
+    await vi.waitFor(() => expect(panel()?.style.left).toBe('384px'));
+
+    expect(panel()?.style.top).toBe('284px');
+  });
+
   it('does nothing when it closes before the first measurement', async () => {
     setup({ provider: provider(['润色后的正文']) });
     editor.commands.setTextSelection({ from: 1, to: 3 });
