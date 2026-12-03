@@ -609,3 +609,79 @@ describe('code block copy button', () => {
     expect(menu()).toBeNull();
   });
 });
+
+describe('code block language pack failure', () => {
+  /** 模拟语言 chunk 拉不下来：`register` 是 `loadCommonLanguages` 的最后一步。 */
+  const brokenRegistry = () =>
+    ({
+      register: () => {
+        throw new Error('chunk unavailable');
+      },
+      listLanguages: () => [],
+      registered: () => false
+    }) as never;
+
+  function makeLeanEditor(lowlight: ReturnType<typeof createLowlight>) {
+    const element = document.createElement('div');
+    document.body.appendChild(element);
+    return new Editor({
+      element,
+      content: '<pre><code>x</code></pre>',
+      extensions: createLeanUltraKit({ lowlight })
+    });
+  }
+
+  it('surfaces the failure in the menu and recovers through a retry', async () => {
+    await expect(loadCommonLanguages(brokenRegistry())).rejects.toThrow('chunk unavailable');
+
+    const lowlight = createLowlight();
+    editor.destroy();
+    editor = makeLeanEditor(lowlight);
+    trigger().click();
+
+    // 失败不是「只剩 PlainText」的静默状态：菜单里写明原因，并给出重试入口。
+    expect(options().map((item) => item.textContent)).toEqual(['PlainText']);
+    expect(menu()!.querySelector('.ue-codeblock__lang-error')?.textContent).toContain(
+      '语言包加载失败'
+    );
+
+    // 按下重试时焦点不能离开编辑器，菜单也不该被当成「点到外面」收起来。
+    const pressed = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    menu()!.querySelector<HTMLButtonElement>('.ue-codeblock__lang-retry')!.dispatchEvent(pressed);
+    expect(pressed.defaultPrevented).toBe(true);
+    expect(menu()).not.toBeNull();
+
+    // 第一次重试仍然失败：提示必须回到菜单里，而不是消失。
+    const register = vi.spyOn(lowlight, 'register').mockImplementationOnce(() => {
+      throw new Error('still down');
+    });
+    menu()!.querySelector<HTMLButtonElement>('.ue-codeblock__lang-retry')!.click();
+    await vi.waitFor(() =>
+      expect(menu()!.querySelector('.ue-codeblock__lang-error')).not.toBeNull()
+    );
+
+    // 再试一次成功：语言注册进注册表，打开着的菜单就地长出来。
+    menu()!.querySelector<HTMLButtonElement>('.ue-codeblock__lang-retry')!.click();
+    await vi.waitFor(() => expect(option('Rust')).toBeDefined());
+
+    expect(menu()!.querySelector('.ue-codeblock__lang-error')).toBeNull();
+    expect(lowlight.listLanguages().length).toBeGreaterThan(30);
+    register.mockRestore();
+  });
+
+  it('does not repaint an editor torn down before the retry lands', async () => {
+    await expect(loadCommonLanguages(brokenRegistry())).rejects.toThrow('chunk unavailable');
+
+    const lowlight = createLowlight();
+    editor.destroy();
+    editor = makeLeanEditor(lowlight);
+    trigger().click();
+
+    menu()!.querySelector<HTMLButtonElement>('.ue-codeblock__lang-retry')!.click();
+    editor.destroy();
+
+    // 动态 import 晚于销毁落地：语言照旧注册，但不能拿已销毁的 view 重绘。
+    await vi.waitFor(() => expect(lowlight.listLanguages().length).toBeGreaterThan(30));
+    expect(editor.isDestroyed).toBe(true);
+  });
+});

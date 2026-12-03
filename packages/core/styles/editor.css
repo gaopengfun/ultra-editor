@@ -867,6 +867,40 @@
   max-height: min(60vh, 320px);
 }
 
+/* 语言包加载失败时菜单底部的提示行。它不是可选项，所以重试按钮得自带样式，
+   而不是复用 `.ue-menu__item`（那会把它画成一个可选的语言）。 */
+.ue-codeblock__lang-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 8px 10px 2px;
+  font-size: 12px;
+  color: var(--ue-danger);
+  border-top: 1px solid var(--ue-border);
+}
+
+.ue-codeblock__lang-error-text {
+  flex: 1;
+}
+
+.ue-codeblock__lang-retry {
+  padding: 3px 10px;
+  font: inherit;
+  color: var(--ue-text);
+  background: var(--ue-hover);
+  border: 1px solid var(--ue-border);
+  border-radius: var(--ue-radius-xs);
+  cursor: pointer;
+}
+
+.ue-codeblock__lang-retry:hover,
+.ue-codeblock__lang-retry:focus-visible {
+  color: var(--ue-danger);
+  border-color: rgb(var(--ue-danger-rgb) / 40%);
+  outline: none;
+}
+
 .ultra-editor .ue-codeblock__ico {
   width: 14px;
   height: 14px;

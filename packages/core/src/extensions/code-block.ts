@@ -109,6 +109,24 @@ const labelOf = (id: string) => LANGUAGE_LABELS[id] ?? id;
 const CODE_BLOCK_NAME = 'codeBlock';
 
 /**
+ * 默认语言包（lowlight 的 common 集合）的加载状态。
+ *
+ * 模块级，因为自动加载永远只针对一个「默认」注册表：宿主自带 lowlight 时
+ * 从不调用 `loadCommonLanguages`，也就永远不会进入 `failed`。菜单靠它决定
+ * 是否提示失败——否则一次 chunk 失败会静默留下一个只剩 PlainText 的目录。
+ */
+type LanguagePackStatus = 'idle' | 'loading' | 'ready' | 'failed';
+
+let packStatus: LanguagePackStatus = 'idle';
+/** 菜单开着时状态变化要就地重画，而不是等作者关掉再打开。 */
+const packListeners = new Set<() => void>();
+
+function setPackStatus(next: LanguagePackStatus) {
+  packStatus = next;
+  packListeners.forEach((listener) => listener());
+}
+
+/**
  * Repaint every code block in the document.
  *
  * The lowlight plugin caches its decorations and only recomputes them when a
@@ -153,8 +171,16 @@ export function refreshCodeHighlighting(editor: Editor): boolean {
  * screen when the grammars landed.
  */
 export async function loadCommonLanguages(lowlight: LowlightRegistry): Promise<void> {
-  const { default: common } = await import('./common-languages');
-  lowlight.register(common);
+  setPackStatus('loading');
+  try {
+    const { default: common } = await import('./common-languages');
+    lowlight.register(common);
+    setPackStatus('ready');
+  } catch (error) {
+    setPackStatus('failed');
+    // 调用方决定怎么处理（挂载时吞掉、菜单里给出重试）；这里不替它做决定。
+    throw error;
+  }
 }
 
 /**
@@ -226,10 +252,9 @@ export const UltraCodeBlock = CodeBlockLowlight.extend<UltraCodeBlockOptions>({
     const fallback: Translator = createTranslator(this.options.locale, this.options.messages);
     const t = () => this.options.translator?.() ?? fallback;
     const prefix = this.options.languageClassPrefix;
-    const lowlight = this.options.lowlight as {
-      listLanguages: () => string[];
-      registered: (id: string) => boolean;
-    };
+    // 重试要把语言重新注册进同一个注册表，所以这里保留完整类型，而不是只取
+    // 菜单需要的两个方法。
+    const lowlight = this.options.lowlight as LowlightRegistry;
     // Read per open, not once at construction: the default language set is
     // fetched after the editor exists, and a catalogue frozen here would stay
     // empty for the lifetime of the document.
@@ -311,6 +336,42 @@ export const UltraCodeBlock = CodeBlockLowlight.extend<UltraCodeBlockOptions>({
         options.push({ id, item });
       };
 
+      /**
+       * 语言包加载失败后的重试：重新拉取并重绘。
+       *
+       * 成功后 `refreshCodeHighlighting` 会带 runtime-options meta 派发一次事务，
+       * 打开着的菜单因此就地重建；已销毁的编辑器不能再碰，否则会对着死掉的
+       * view 派发。
+       */
+      const retryLanguages = async () => {
+        try {
+          await loadCommonLanguages(lowlight);
+        } catch {
+          // 仍然失败：状态监听器会把提示和重试按钮画回来，作者可以再试。
+          return;
+        }
+        if (!editor.isDestroyed) refreshCodeHighlighting(editor);
+      };
+
+      /** 失败提示不是菜单项：它不能被选中，只能重试。 */
+      const buildLanguageError = () => {
+        const row = document.createElement('div');
+        row.className = 'ue-codeblock__lang-error';
+        // listbox 里只应有 option；这一行是提示，不参与 roving focus。
+        row.setAttribute('role', 'presentation');
+        const text = document.createElement('span');
+        text.className = 'ue-codeblock__lang-error-text';
+        text.textContent = t()('codeBlock.languagesFailed');
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'ue-codeblock__lang-retry';
+        retry.textContent = t()('codeBlock.retry');
+        retry.addEventListener('mousedown', (event) => event.preventDefault());
+        retry.addEventListener('click', () => void retryLanguages());
+        row.append(text, retry);
+        return row;
+      };
+
       // Built on first open rather than with the node view. Eagerly, a document
       // with fifty code blocks would create fifty menus' worth of buttons nobody
       // asked to see; lazily, the signature check also picks up grammars that
@@ -318,13 +379,15 @@ export const UltraCodeBlock = CodeBlockLowlight.extend<UltraCodeBlockOptions>({
       let built = '';
       const buildOptions = () => {
         const ids = listLanguages();
-        const signature = ids.join(',');
+        // 失败态也进签名：重试成功或再次失败后，开着的菜单要跟着重画。
+        const signature = `${ids.join(',')}|${packStatus}`;
         if (signature === built && options.length) return;
         built = signature;
         options.length = 0;
         list.replaceChildren();
         addOption(null, t()('codeBlock.plain'));
         ids.forEach((id) => addOption(id, labelOf(id)));
+        if (packStatus === 'failed') list.appendChild(buildLanguageError());
       };
 
       const syncOptions = () => {
@@ -404,6 +467,16 @@ export const UltraCodeBlock = CodeBlockLowlight.extend<UltraCodeBlockOptions>({
         window.removeEventListener('resize', onScroll);
       }
 
+      // 加载状态可能在菜单打开期间翻转（作者在 chunk 还在飞的时候打开了它，
+      // 或者另一处重试失败/成功）：就地重画，别让提示等到下次打开才出现。
+      const onPackStatus = () => {
+        if (!open) return;
+        buildOptions();
+        syncOptions();
+        place();
+      };
+      packListeners.add(onPackStatus);
+
       // Roving focus, so the list is operable without a mouse.
       list.addEventListener('keydown', (event) => {
         const items = options.map((option) => option.item);
@@ -435,7 +508,11 @@ export const UltraCodeBlock = CodeBlockLowlight.extend<UltraCodeBlockOptions>({
       const syncLanguage = (next: string | null) => {
         language = next;
         trigger.textContent = next ? labelOf(next) : t()('codeBlock.plain');
-        contentDOM.className = next ? `${prefix}${next}` : '';
+        // 只在真正变化时写 class：把同名类再写一遍也会产生一条 attribute mutation，
+        // ProseMirror 的 DOMObserver 会把它当成文档被外部改动，重读该节点并重建
+        // 节点视图——重试成功后正开着的语言菜单会因此被销毁。
+        const className = next ? `${prefix}${next}` : '';
+        if (contentDOM.className !== className) contentDOM.className = className;
         if (open) syncOptions();
       };
 
@@ -532,6 +609,7 @@ export const UltraCodeBlock = CodeBlockLowlight.extend<UltraCodeBlockOptions>({
         destroy: () => {
           closeList();
           clearTimeout(copiedTimer);
+          packListeners.delete(onPackStatus);
           editor.off('update', syncEditable);
           editor.off('transaction', syncRuntimeOptions);
         }

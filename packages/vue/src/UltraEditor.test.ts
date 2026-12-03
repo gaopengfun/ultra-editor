@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import type { Editor } from '@tiptap/vue-3';
-import { createLowlight } from '@ultra-editor/core/lean';
+import { createLowlight, loadCommonLanguages } from '@ultra-editor/core/lean';
 import {
   DEFAULT_SLASH_ITEMS,
   slashCommandKey,
@@ -12,6 +12,13 @@ import {
 } from '@ultra-editor/core';
 import UltraEditor from './UltraEditor.vue';
 import type { UltraEditorProps } from './types';
+
+// 语言 chunk 的加载走的是真实动态 import，无法从外部让它失败；只有把它换成
+// 可拒绝的替身，才能验证挂载路径把 rejection 接住。
+vi.mock('@ultra-editor/core/lean', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@ultra-editor/core/lean')>();
+  return { ...actual, loadCommonLanguages: vi.fn(actual.loadCommonLanguages) };
+});
 
 /**
  * jsdom ships no layout engine, so `Range` has no `getClientRects` at all. Tiptap's
@@ -240,6 +247,18 @@ describe('chrome', () => {
     // A host that brings its own instance owns the language set: no fetch, and
     // nothing added behind its back.
     expect(languagesOf()).toEqual(['custom']);
+  });
+
+  it('swallows a language pack that fails to fetch', async () => {
+    vi.mocked(loadCommonLanguages).mockRejectedValueOnce(new Error('chunk unavailable'));
+
+    await mountEditor();
+    await flushPromises();
+    await flushPromises();
+
+    // 挂载不能因为语言 chunk 拉取失败而留下未处理的 rejection；代码块的
+    // 语言菜单会给出失败提示和重试入口。
+    expect(languagesOf()).toHaveLength(0);
   });
 
   it('drops the toolbar when the host turns it off', async () => {

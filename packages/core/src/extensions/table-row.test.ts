@@ -289,6 +289,28 @@ describe('ResizableTableRow drag', () => {
     expect(editor.getHTML()).not.toContain('height');
   });
 
+  it.each([1, 2])('ignores a drag started with mouse button %i', (button) => {
+    const [first] = rows();
+    layout(first, 0, 40);
+
+    // 右键菜单、中键粘贴都不是「调行高」的意图；不校验按键就会在零位移的
+    // 一次右键里把当前行高写进文档，还占掉一步撤销。
+    const down = new MouseEvent('mousedown', {
+      bubbles: true,
+      cancelable: true,
+      clientY: 40,
+      button
+    });
+    first.dispatchEvent(down);
+    mouse(document, 'mousemove', 100);
+    mouse(document, 'mouseup', 100);
+
+    expect(down.defaultPrevented).toBe(false);
+    expect(first.style.height).toBe('');
+    expect(editor.getHTML()).not.toContain('height');
+    expect(editor.can().undo()).toBe(false);
+  });
+
   it('does not start a drag while the editor is read-only', () => {
     const [first] = rows();
     layout(first, 0, 40);

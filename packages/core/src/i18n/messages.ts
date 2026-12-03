@@ -38,6 +38,8 @@ export const zhCN = {
   'codeBlock.plain': 'PlainText',
   'codeBlock.copy': '复制',
   'codeBlock.copied': '已复制',
+  'codeBlock.languagesFailed': '语言包加载失败',
+  'codeBlock.retry': '重试',
 
   // link dialog
   'link.title': '插入链接',
@@ -179,6 +181,8 @@ export const en: Messages = {
   'codeBlock.plain': 'Plain text',
   'codeBlock.copy': 'Copy',
   'codeBlock.copied': 'Copied',
+  'codeBlock.languagesFailed': 'Failed to load languages',
+  'codeBlock.retry': 'Retry',
 
   'link.title': 'Insert link',
   'link.label': 'Enter the URL',

@@ -124,7 +124,13 @@ const lowlight = props.lowlight ?? createLowlight();
 
 onMounted(async () => {
   if (props.lowlight) return;
-  await loadCommonLanguages(lowlight);
+  try {
+    await loadCommonLanguages(lowlight);
+  } catch {
+    // 语言 chunk 拉取失败不能变成一个未处理的 rejection。代码块的语言菜单会
+    // 给出失败提示与重试入口，这里只跳过这次重绘。
+    return;
+  }
   const instance = editor.value;
   // The import can outlive the component; a torn-down editor has nothing to paint.
   if (instance && !instance.isDestroyed) refreshCodeHighlighting(instance);
