@@ -434,6 +434,18 @@ const stripIndent = (line: string, width: number) =>
   line.replace(new RegExp(`^[ \\t]{0,${width}}`), '');
 
 /**
+ * 标记的“同一列表”判据。bullet 取字符，ordered 取 `.` / `)` 分隔符；数字只
+ * 决定起始序号，不影响列表是否连续。
+ *
+ * 分隔符在正则里是字符类 `[.)]`，没有捕获组；按“缩进 + 数字”的长度定位它。
+ */
+const markerOf = (
+  bullet: RegExpExecArray | null,
+  ordered: RegExpExecArray | null,
+  line: string
+): string => (bullet ? bullet[2] : line[ordered![1].length + ordered![2].length]);
+
+/**
  * 列表项内容的一块，按源码顺序保存。
  *
  * 续行/空行段落与嵌套列表在源码里可能交错（`- a\n  1. b\n\n  para`），只有
@@ -448,6 +460,13 @@ type ListBlock =
 interface ListItem {
   level: number;
   ordered: boolean;
+  /**
+   * 标记本身：bullet 的字符（`-`/`*`/`+`）或 ordered 的分隔符（`.`/`)`）。
+   *
+   * CommonMark 认定同一个列表的条件是标记“同型且同字符”，只比 `ordered`
+   * 会把 `- a\n\n* b` 粘成一个列表，也会让空行后的 `2) b` 续上 `.` 列表。
+   */
+  marker: string;
   /** 标记的序号；只有有序列表的第一项用得到。 */
   number: number;
   /** 该项内容的完整缩进：祖先缩进 + 标记宽度。 */
@@ -498,11 +517,16 @@ function ownerAt(state: Array<LevelState | undefined>, level: number): ListItem 
 
 /** Render one run of same-level items, recursing into anything indented deeper. */
 function renderList(items: ListItem[], from: number): { html: string; next: number } {
-  const { level, ordered } = items[from];
+  const { level, ordered, marker } = items[from];
   const parts: string[] = [];
   let index = from;
 
-  while (index < items.length && items[index].level === level && items[index].ordered === ordered) {
+  while (
+    index < items.length &&
+    items[index].level === level &&
+    items[index].ordered === ordered &&
+    items[index].marker === marker
+  ) {
     const item = items[index];
     let body = '';
     let consumed = index;
@@ -671,9 +695,6 @@ function blocksToHTML(lines: string[], tight = false): string {
       // 一项（非空行惰性续行才无条件归最后一项）。
       let activeIndent = 0;
       let activeLines: string[] = [];
-      // 当前开放段落所属的项。空行后的缩进段落可能回到外层项，所以它不一定
-      // 是最后一项——判断“当前层”时要用它，而不是 `items` 的末尾。
-      let activeItem!: ListItem;
       // 上一项的段落是否已经结束（列表内部吞掉的空行，或空标记项）。段落结束
       // 后，不以 1 开头的有序标记才能开始一个嵌套列表。
       let trailingBlank = false;
@@ -697,6 +718,7 @@ function blocksToHTML(lines: string[], tight = false): string {
             const item: ListItem = {
               level,
               ordered: !bullet,
+              marker: markerOf(bullet, ordered, lines[index]),
               number: Number(numberText),
               indent,
               blocks: [{ kind: 'lines', lines: contentLines }]
@@ -706,12 +728,15 @@ function blocksToHTML(lines: string[], tight = false): string {
             // 就只剩第一种列表；而跳过首个 run 则会让后面的块跨过它，整项丢失。
             // 只有顶层（level 0）换类型才真的结束列表。
             // 父项与“是否延续上一个 run”都从层级栈里取，同层类型交替时是 O(1)。
+            // 换 bullet 字符/有序分隔符同样开启新 run（CommonMark 的列表判据）。
             const owner = opensNested
               ? previous
               : level > 0
                 ? ownerAt(levelStack, level)
                 : undefined;
-            const continuesRun = levelStack[level]?.item.ordered === item.ordered;
+            const run = levelStack[level]?.item;
+            const continuesRun =
+              run !== undefined && run.ordered === item.ordered && run.marker === item.marker;
             const from = items.length;
             items.push(item);
             if (previous && opensNested) {
@@ -725,7 +750,6 @@ function blocksToHTML(lines: string[], tight = false): string {
             levelStack[level] = { item, owner };
             activeIndent = indent;
             activeLines = contentLines;
-            activeItem = item;
             // 空标记项没有正在书写的段落：紧跟其后的缩进标记可以直接开始嵌套
             // 列表，哪怕它不是以 1 开头的有序标记。
             trailingBlank = contentLines[0] === '';
@@ -768,33 +792,52 @@ function blocksToHTML(lines: string[], tight = false): string {
           blockLines.push('');
           activeIndent = owner.indent;
           activeLines = blockLines;
-          activeItem = owner;
           trailingBlank = true;
           index += 1;
           continue;
         }
         // 空行不结束列表：它只让列表变松散（`- a\n\n- b`）。向前看第一个非空
-        // 行，只有它是与当前列表同层、同类型的标记时才继续；空行后的有序标记
-        // 或退回更外层仍是新列表。`- - -` 是分隔线，不能被当成下一个项。
+        // 行，只有它是仍开放的那一层的同型同字符标记时才继续；换字符、换分隔
+        // 符、或退回更外层的不匹配标记都是新列表。`- - -` 是分隔线，不能被
+        // 当成下一个项。
         if (isBlank(lines[index])) {
           let lookahead = index + 1;
           while (lookahead < lines.length && isBlank(lines[lookahead])) lookahead += 1;
           const following = lines[lookahead] ?? '';
           const nextBullet = BULLET.exec(following);
-          const nextMatch = nextBullet ?? (following ? ORDERED.exec(following) : null);
-          // 与当前开放段的项比较：空行前可能刚写过更深的嵌套项，末尾项并不
-          // 代表空行所在的层。同层同类型标记接的是同一个列表，否则就此结束。
-          if (
-            nextMatch &&
-            !HR.test(following) &&
-            indentOf(nextMatch[1]) === activeItem.level &&
-            (nextBullet === null) === activeItem.ordered
-          ) {
-            // 空行只需要一个来结束上一段；连续空行不重复写入。
-            if (activeLines[activeLines.length - 1] !== '') activeLines.push('');
-            trailingBlank = true;
-            index += 1;
-            continue;
+          const nextOrdered = nextBullet ? null : following ? ORDERED.exec(following) : null;
+          const nextMatch = nextBullet ?? nextOrdered;
+          if (nextMatch && !HR.test(following)) {
+            const level = indentOf(nextMatch[1]);
+            const ordered = nextBullet === null;
+            const marker = markerOf(nextBullet, nextOrdered, following);
+            // 与层级栈里仍开放的那一层比较，而不是 `items` 的末尾：空行前可能
+            // 刚写过更深的嵌套项，末尾项并不代表空行之后回到的那一层。命中即把
+            // 这一层接回同一个 run；更深的项已经作为子树挂在父项上，截断层级
+            // 栈不会动它们。取栈是 O(1)，不回头扫 items。
+            const open = levelStack[level];
+            if (open && open.item.ordered === ordered && open.item.marker === marker) {
+              const numberText = nextOrdered?.[2] ?? '1';
+              const indent = nextMatch[1].length + (nextOrdered ? numberText.length + 2 : 2);
+              const contentLines: string[] = [nextMatch[3] ?? ''];
+              const item: ListItem = {
+                level,
+                ordered,
+                marker,
+                number: Number(numberText),
+                indent,
+                blocks: [{ kind: 'lines', lines: contentLines }]
+              };
+              items.push(item);
+              levelStack.length = level + 1;
+              levelStack[level] = { item, owner: open.owner };
+              activeIndent = indent;
+              activeLines = contentLines;
+              trailingBlank = contentLines[0] === '';
+              // 连续空行只是同一个分隔，一起跳过。
+              index = lookahead + 1;
+              continue;
+            }
           }
         }
         break;

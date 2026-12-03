@@ -297,7 +297,9 @@ describe('block markdown', () => {
   it('converts bullet and ordered lists', () => {
     expect(markdownToHTML('- a\n- b')).toBe('<ul><li>a</li><li>b</li></ul>');
     expect(markdownToHTML('1. a\n2. b')).toBe('<ol><li>a</li><li>b</li></ol>');
-    expect(markdownToHTML('* a\n+ b')).toBe('<ul><li>a</li><li>b</li></ul>');
+    // 更换 bullet 字符就算另一个列表：CommonMark 只在标记字符相同时认定
+    // 同一个列表（`-`/`*`/`+` 是三种不同类型的标记）。
+    expect(markdownToHTML('* a\n+ b')).toBe('<ul><li>a</li></ul><ul><li>b</li></ul>');
   });
 
   it('nests a list under the item it is indented beneath', () => {
@@ -336,6 +338,31 @@ describe('block markdown', () => {
     // 在源码上无法区分。这里锁定优先保住编辑器自身往返的语义。
     expect(markdownToHTML('-\n  text')).toBe('<ul><li><p></p><p>text</p></li></ul>');
     expect(markdownToHTML('-\n\n  text')).toBe('<ul><li><p></p><p>text</p></li></ul>');
+  });
+
+  it('空行后同层标记接回外层列表，不拆成两个列表', () => {
+    // 空行只结束内层那个段落，外层的 run 仍然开放：`- c` 是外层列表的第二个
+    // 项，而不是一个新列表。序列化器写出的外层松散列表正是这个形状。
+    expect(markdownToHTML('- a\n  - b\n\n- c')).toBe(
+      '<ul><li>a<ul><li>b</li></ul></li><li>c</li></ul>'
+    );
+    // 有序列表同理：编号从外层 run 继续，而不是另起一个 start="2" 的列表。
+    expect(markdownToHTML('1. a\n\n   - b\n\n2. c')).toBe(
+      '<ol><li>a<ul><li>b</li></ul></li><li>c</li></ol>'
+    );
+    // 空行后回到同层的项与之前更深的项交错时，内容不丢、顺序不变。
+    expect(markdownToHTML('- a\n  - b\n    - x\n\n- c\n  - d')).toBe(
+      '<ul><li>a<ul><li>b<ul><li>x</li></ul></li></ul></li><li>c<ul><li>d</li></ul></li></ul>'
+    );
+    // 接回外层 run 的也可能是一个空标记项。
+    expect(markdownToHTML('- a\n\n-')).toBe('<ul><li>a</li><li></li></ul>');
+  });
+
+  it('空行后换标记字符或分隔符仍拆成两个列表', () => {
+    // 同一列表要求标记字符一致；`-` 与 `*` 是两个列表，空行不会把它们粘起来。
+    expect(markdownToHTML('- a\n\n* b')).toBe('<ul><li>a</li></ul><ul><li>b</li></ul>');
+    // 有序列表的判据是分隔符：`.` 与 `)` 不同即两个列表，第二段从 2 开始。
+    expect(markdownToHTML('1. a\n\n2) b')).toBe('<ol><li>a</li></ol><ol start="2"><li>b</li></ol>');
   });
 
   it('starts a new list when a blank line returns to an outer level', () => {
@@ -447,6 +474,30 @@ describe('block markdown', () => {
       const html = markdownToHTML(lines.join('\n'));
       // 每个源 token 恰好出现一次且顺序不变：只数 <li> 会让「丢一项 + 重复
       // 一项」互相抵消，查不出锚点错位。
+      const tokens = Array.from(html.matchAll(/x(\d+)/g), (match) => Number(match[1]));
+      expect(tokens).toEqual(Array.from({ length: count }, (_unused, index) => index));
+    }
+  });
+
+  it('随机跨层空行列表：每个源 token 恰好出现一次且顺序不变', () => {
+    // 空行后的标记可能接回任意一个仍开放的层，也可能因标记类型不同而另起
+    // 列表。无论走哪条路径，源 token 都不能丢、不能乱序、不能重复。
+    let seed = 0x51ed27a;
+    const random = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+
+    for (let round = 0; round < 200; round += 1) {
+      const count = 1 + Math.floor(random() * 24);
+      const lines: string[] = [];
+      for (let index = 0; index < count; index += 1) {
+        // 空行有时落在更深项之后，下一条同层标记就必须接回外层 run。
+        if (index > 0 && random() < 0.4) lines.push('');
+        const indent = ' '.repeat(Math.floor(random() * 4) * 2);
+        lines.push(`${indent}${random() < 0.5 ? '-' : '1.'} x${index}`);
+      }
+      const html = markdownToHTML(lines.join('\n'));
       const tokens = Array.from(html.matchAll(/x(\d+)/g), (match) => Number(match[1]));
       expect(tokens).toEqual(Array.from({ length: count }, (_unused, index) => index));
     }
