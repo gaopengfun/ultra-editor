@@ -200,6 +200,72 @@ describe('inline markdown safety', () => {
   });
 });
 
+describe('inline markdown entities', () => {
+  it('decodes named entities', () => {
+    // 输出仍是转义后的 HTML：`&amp;` 显示成 `&`，与旧行为（显示字面 `&amp;`）的区别
+    // 在于这里只有一层转义。
+    expect(inlineToHTML('a &amp; b')).toBe('a &amp; b');
+    expect(inlineToHTML('&lt;tag&gt;')).toBe('&lt;tag&gt;');
+    expect(inlineToHTML('&quot;x&quot;')).toBe('&quot;x&quot;');
+    expect(inlineToHTML('&copy; &reg; &trade;')).toBe('© ® ™');
+    expect(inlineToHTML('&hellip; &mdash; &ndash;')).toBe('… — –');
+    expect(inlineToHTML('&laquo;x&raquo;')).toBe('«x»');
+    expect(inlineToHTML('&nbsp;')).toBe(' ');
+  });
+
+  it('decodes decimal and hexadecimal numeric entities', () => {
+    expect(inlineToHTML('&#65;&#66;')).toBe('AB');
+    expect(inlineToHTML('&#x41;&#X42;')).toBe('AB');
+    expect(inlineToHTML('&#20320;')).toBe('你');
+  });
+
+  it('keeps unknown or unterminated references literal', () => {
+    expect(inlineToHTML('&foo;')).toBe('&amp;foo;');
+    expect(inlineToHTML('&amp')).toBe('&amp;amp');
+  });
+
+  it('replaces an out-of-range code point with U+FFFD', () => {
+    expect(inlineToHTML('&#0;')).toBe('�');
+    expect(inlineToHTML('&#xD800;')).toBe('�');
+    expect(inlineToHTML('&#x110000;')).toBe('�');
+  });
+
+  it('decodes exactly once', () => {
+    // `&amp;lt;` 的显示结果是字面 `&lt;`，不能再解一层变成 `<`。
+    expect(inlineToHTML('&amp;lt;')).toBe('&amp;lt;');
+    expect(inlineToHTML('&amp;amp;')).toBe('&amp;amp;');
+  });
+
+  it('leaves a decoded angle bracket as text, never a tag', () => {
+    const html = inlineToHTML('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).toBe('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).not.toContain('<script>');
+  });
+
+  it('does not decode inside a code span', () => {
+    // 代码段先被冻结，实体按 CommonMark 保持原样（最终 HTML 里 `&amp;` 是字面文本）。
+    expect(inlineToHTML('`&amp;`')).toBe('<code>&amp;amp;</code>');
+  });
+
+  it('decodes a link label but leaves the URL alone', () => {
+    expect(inlineToHTML('[a &amp; b](https://x.com)')).toBe(
+      '<a href="https://x.com">a &amp; b</a>'
+    );
+    expect(inlineToHTML('![a &amp; b](/a.png)')).toBe('<img src="/a.png" alt="a &amp; b">');
+  });
+
+  it('does not let a numeric entity introduce Markdown syntax', () => {
+    // 解出来的 `*` 是文本，不参与强调配对——实体解码发生在强调之后的效果。
+    expect(inlineToHTML('&#42;x&#42;')).toBe('*x*');
+  });
+
+  it('settles to the same HTML when the decoded text is written back', () => {
+    // 序列化器不过度转义 `&`，所以 `&amp;` 与字面 `&` 读回同一份 HTML。
+    expect(inlineToHTML('a &amp; b')).toBe(inlineToHTML('a & b'));
+    expect(inlineToHTML('&#38;')).toBe('&amp;');
+  });
+});
+
 describe('block markdown', () => {
   it('converts headings at every level', () => {
     expect(markdownToHTML('# a\n\n###### f')).toBe('<h1>a</h1><h6>f</h6>');

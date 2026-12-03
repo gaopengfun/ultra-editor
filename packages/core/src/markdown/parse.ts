@@ -44,6 +44,72 @@ class Frozen {
   }
 }
 
+/**
+ * 命名实体表：只收录正文里常见的字符实体。
+ *
+ * 不做全量对照表——每个名字都要进主包，而 CommonMark 也允许未知实体按字面文本
+ * 留给读者。表里没有的名字原样保留（随后被转义成显示等价的 `&amp;name;`）。
+ */
+const NAMED_ENTITIES: Readonly<Record<string, string>> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  copy: '©',
+  reg: '®',
+  trade: '™',
+  hellip: '…',
+  mdash: '—',
+  ndash: '–',
+  laquo: '«',
+  raquo: '»',
+  lsquo: '‘',
+  rsquo: '’',
+  ldquo: '“',
+  rdquo: '”',
+  times: '×',
+  divide: '÷',
+  deg: '°',
+  middot: '·',
+  bull: '•',
+  dagger: '†',
+  sect: '§',
+  para: '¶',
+  cent: '¢',
+  pound: '£',
+  yen: '¥',
+  euro: '€'
+};
+
+/** `&#123;` / `&#x7B;` / `&amp;` 三种引用；名字长度以 HTML 规范的 31 字符为界。 */
+const ENTITY = /&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([A-Za-z][A-Za-z0-9]{1,31}));/g;
+
+/**
+ * 解码正文里的实体引用，解出的字符各自冻结成占位符。
+ *
+ * 冻结而不是直接写回正文，是因为解码必须早于文本转义、也早于强调配对：数字实体
+ * 能解出 `*`、`<` 这类字符，直接落回正文会被当成强调定界符或 HTML 标签。占位符
+ * 里没有 `&`，所以整趟只解一层——`&amp;lt;` 解出 `&lt;` 文本后不会再被扫到；
+ * 未知名字保持原样。
+ *
+ * 全程只用字符串运算、不依赖 DOM，SSR 下同样可用。
+ */
+function decodeEntities(text: string, frozen: Frozen): string {
+  return text.replace(ENTITY, (match, decimal?: string, hex?: string, name?: string) => {
+    if (name !== undefined) {
+      if (!Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, name)) return match;
+      return frozen.add(escapeHTML(NAMED_ENTITIES[name]));
+    }
+    const codePoint = decimal !== undefined ? Number(decimal) : Number.parseInt(hex!, 16);
+    // CommonMark 把 0、代理区与超出 Unicode 上界的码点替换成 U+FFFD。
+    const valid =
+      codePoint > 0 && codePoint <= 0x10ffff && (codePoint < 0xd800 || codePoint > 0xdfff);
+    return frozen.add(escapeHTML(valid ? String.fromCodePoint(codePoint) : '�'));
+  });
+}
+
 const BACKSLASH_ESCAPE = /\\([\\`*_{}[\]()#+\-.!>~|])/g;
 
 /**
@@ -333,7 +399,7 @@ export function inlineToHTML(source: string): string {
     // 必须还原成空 src 的图片节点，不能退回成字面文本而丢掉节点。
     if (!isSafeImageUrl(url)) return frozen.add(escapeHTML(match));
     const attrs = [`src="${escapeHTML(url)}"`];
-    if (alt) attrs.push(`alt="${escapeHTML(alt)}"`);
+    if (alt) attrs.push(`alt="${escapeHTML(decodeEntities(alt, frozen))}"`);
     if (title) attrs.push(`title="${escapeHTML(unescapeTitle(title))}"`);
     return frozen.add(`<img ${attrs.join(' ')}>`);
   });
@@ -343,10 +409,13 @@ export function inlineToHTML(source: string): string {
     if (!url || !isSafeLinkUrl(url)) return frozen.add(escapeHTML(match));
     const attrs = [`href="${escapeHTML(url)}"`];
     if (title) attrs.push(`title="${escapeHTML(unescapeTitle(title))}"`);
-    return frozen.add(`<a ${attrs.join(' ')}>${emphasize(escapeHTML(label))}</a>`);
+    // 链接文字走和正文相同的实体规则；destination 与 title 保持原样。
+    return frozen.add(
+      `<a ${attrs.join(' ')}>${emphasize(escapeHTML(decodeEntities(label, frozen)))}</a>`
+    );
   });
 
-  return frozen.resolve(emphasize(escapeHTML(text)));
+  return frozen.resolve(emphasize(escapeHTML(decodeEntities(text, frozen))));
 }
 
 /* Block level ---------------------------------------------------------------- */
