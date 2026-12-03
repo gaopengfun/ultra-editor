@@ -114,6 +114,19 @@ describe('ImageUpload commands', () => {
     expect(onUploadError).not.toHaveBeenCalled();
   });
 
+  it('rejects an unsafe URL from the handler instead of writing it into the document', async () => {
+    upload = vi.fn<UploadHandler>(async () => 'javascript:alert(1)');
+    const editor = makeEditor({ upload: { upload }, onUploadError });
+
+    editor.commands.uploadImages([imageFile()]);
+    await flush();
+
+    expect(editor.getHTML()).not.toContain('<img');
+    expect(editor.getHTML()).not.toContain('javascript:');
+    expect(placeholders(editor)).toBe(0);
+    expect(onUploadError).toHaveBeenCalledWith(expect.objectContaining({ code: 'failed' }));
+  });
+
   it('keeps edits made earlier in the same chain', async () => {
     const editor = makeEditor({ upload: { upload } });
 

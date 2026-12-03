@@ -16,7 +16,11 @@ export type OptionSource<T> = T | (() => T);
 export interface UploadOptions {
   /** Upload a blob, return its public URL. Defaults to an in-memory data URL. */
   upload?: UploadHandler;
-  /** Fetch an image back as a blob. Defaults to a same-origin `fetch`. */
+  /**
+   * Fetch an image back as a blob for rotate / crop re-encoding. Defaults to a
+   * same-origin `fetch`. Only the Vue component's chrome reads this — no core
+   * extension does, so `createUltraKit` does not accept it (see `KitUploadOptions`).
+   */
   fetchImage?: ImageFetcher;
   /** Reject anything larger, in bytes. Default 5 MB. */
   maxSize?: OptionSource<number>;

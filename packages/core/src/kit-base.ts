@@ -20,7 +20,12 @@ import {
   DEFAULT_SLASH_ITEMS,
   type SlashCommandOptions
 } from './extensions/slash-command';
-import { resolveUploadOptions, type UploadOptions } from './upload';
+import {
+  DEFAULT_MAX_IMAGE_SIZE,
+  DEFAULT_UPLOAD_CONCURRENCY,
+  dataUrlUpload,
+  type UploadOptions
+} from './upload';
 import { createTranslator, type LocaleName, type Messages, type Translator } from './i18n';
 import { resolveProvider, type AIProviderSource, type Toggle } from './ai/types';
 
@@ -48,6 +53,13 @@ export interface UltraKitAIOptions {
   };
 }
 
+/**
+ * `fetchImage` 只服务于旋转 / 裁切这类界面交互，而核心扩展没有任何一个读取它。
+ * 从 kit 选项里去掉，宿主就不会误以为在这里配置能生效；Vue 组件的同名 prop 仍然
+ * 接受它（见 `UploadOptions`）。
+ */
+export type KitUploadOptions = Omit<UploadOptions, 'fetchImage'>;
+
 export interface UltraKitOptions {
   /** Empty-document hint. Defaults to the locale's placeholder string. */
   placeholder?: string | (() => string);
@@ -56,7 +68,7 @@ export interface UltraKitOptions {
   /** Live translator supplied by a framework adapter when locale can change at runtime. */
   translator?: () => Translator;
   /** Image upload seam. Without an upload handler, images are stored as data URLs. */
-  upload?: UploadOptions;
+  upload?: KitUploadOptions;
   /** Called when an upload is rejected or fails, so the host can surface it. */
   onUploadError?: (error: UploadError) => void;
   /** Pre-configured syntax highlighter. The full entry defaults to lowlight's common set. */
@@ -98,7 +110,10 @@ export function createUltraKitWithLowlight(
 
   const fallback = createTranslator(options.locale ?? 'zh-CN', options.messages);
   const t = options.translator ?? (() => fallback);
-  const upload = resolveUploadOptions(options.upload);
+  // 这里不能走 `resolveUploadOptions`：它会在构建期把 maxSize / concurrency 的
+  // getter 求值，而晚绑定的宿主往往要等编辑器创建之后才准备好它们，一次抛错就会
+  // 让整个 kit 建不起来。getter 原样交给扩展，由它在每次使用时解析。
+  const uploadOptions = options.upload ?? {};
 
   const extensions: Extensions = [
     StarterKit.configure({
@@ -120,10 +135,10 @@ export function createUltraKitWithLowlight(
         resize: { ...DEFAULT_IMAGE_RESIZE }
       }),
       ImageUpload.configure({
-        upload: upload.upload,
-        maxSize: options.upload?.maxSize ?? upload.maxSize,
-        concurrency: options.upload?.concurrency ?? upload.concurrency,
-        accept: upload.accept,
+        upload: uploadOptions.upload ?? dataUrlUpload,
+        maxSize: uploadOptions.maxSize ?? DEFAULT_MAX_IMAGE_SIZE,
+        concurrency: uploadOptions.concurrency ?? DEFAULT_UPLOAD_CONCURRENCY,
+        accept: uploadOptions.accept ?? ['image/'],
         onError: options.onUploadError
       })
     );
@@ -191,7 +206,11 @@ export function createUltraKitWithLowlight(
         enabled: slash.enabled ?? true,
         onAI: slash.onAI ?? (() => {}),
         labelOf: slash.labelOf ?? ((item) => t()(item.labelKey)),
-        hasAI: slash.hasAI ?? (() => !!resolveProvider(ai?.provider)),
+        // 只有 provider 没有 onAI 时，AI 斜杠项点了只会删掉查询文本。可见性
+        // 同时绑在两者上；宿主自己给的 hasAI 仍然最优先。
+        hasAI:
+          slash.hasAI ??
+          (() => !!resolveProvider(ai?.provider) && typeof slash.onAI === 'function'),
         render: slash.render
       })
     );

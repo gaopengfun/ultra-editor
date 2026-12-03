@@ -117,7 +117,7 @@ const editor = new Editor({
 | 选项                                  | 说明                                                    |
 | ------------------------------------- | ------------------------------------------------------- |
 | `placeholder` / `locale` / `messages` | 同组件 props                                            |
-| `upload`                              | `{ upload?, fetchImage?, maxSize?, concurrency?, accept? }` |
+| `upload`                              | `{ upload?, maxSize?, concurrency?, accept? }`（`fetchImage` 仅 Vue 组件用于旋转 / 裁切，core kit 不读取） |
 | `onUploadError`                       | 上传失败回调                                            |
 | `lowlight`                            | 自定义 lowlight 实例，用于选择代码高亮语言              |
 | `markdownPaste`                       | 粘贴 Markdown 自动转换，默认开；可传 getter 运行时切换  |

@@ -1453,6 +1453,19 @@ describe('rotating and cropping an image', () => {
     expect(toasts()).toEqual(['图片旋转失败，请重试']);
   });
 
+  it('rejects an unsafe URL returned by the rotation upload', async () => {
+    const upload = vi.fn(async () => 'javascript:alert(1)');
+    await openImageMenu({ upload, fetchImage: async () => new Blob(['jpeg']) });
+
+    menuItem('顺时针旋转 90°')?.click();
+    await flushPromises();
+    await flush();
+
+    expect(editor.getHTML()).toContain('src="/a.png"');
+    expect(editor.getHTML()).not.toContain('javascript:');
+    expect(toasts()).toEqual(['图片旋转失败，请重试']);
+  });
+
   it('refuses to upload a rotation that came back over the size limit', async () => {
     const upload = vi.fn(async () => 'https://cdn.example.com/rotated.png');
     await openImageMenu({ upload, maxImageSize: 1, fetchImage: async () => new Blob(['jpeg']) });
@@ -1488,6 +1501,31 @@ describe('rotating and cropping an image', () => {
     expect(upload).toHaveBeenCalledWith(expect.any(Blob), 'crop.png');
     expect(editor.getHTML()).toContain('src="https://cdn.example.com/cropped.png"');
     expect(document.body.querySelector('.ue-crop__stage')).toBeNull();
+  });
+
+  it('rejects an unsafe URL returned by the crop upload', async () => {
+    const upload = vi.fn(async () => 'javascript:alert(1)');
+    await openImageMenu({ upload, fetchImage: async () => new Blob(['jpeg']) });
+
+    menuItem('裁切')?.click();
+    await flushPromises();
+
+    wrapper.findComponent({ name: 'UeCropper' }).vm.$emit('update:modelValue', true);
+    await nextTick();
+
+    const img = await cropperImage();
+    Object.defineProperty(img, 'naturalWidth', { value: 800, configurable: true });
+    Object.defineProperty(img, 'naturalHeight', { value: 600, configurable: true });
+    img.dispatchEvent(new Event('load'));
+    await nextTick();
+
+    dialogButton('确定')?.click();
+    await flushPromises();
+    await flush();
+
+    expect(editor.getHTML()).toContain('src="/a.png"');
+    expect(editor.getHTML()).not.toContain('javascript:');
+    expect(toasts()).toEqual(['图片上传失败，请稍后重试']);
   });
 
   it('applies a delayed crop to the image that opened the cropper', async () => {

@@ -22,6 +22,7 @@ import {
   dismissSlash,
   docToMarkdown,
   isAIStreamTransaction,
+  isSafeImageUrl,
   isSafeLinkUrl,
   loadCommonLanguages,
   markdownToHTML,
@@ -760,6 +761,17 @@ async function setCaption() {
   }
 }
 
+/**
+ * 上传回调返回的 URL 是宿主代码产出，和文档里粘贴来的 HTML 一样不可信。
+ * 旋转 / 裁切都要把它写回节点，写入前必须过与粘贴上传同一份图片白名单，
+ * 否则一个坏回调就能把 `javascript:` 塞进文档（序列化时才会被剥离）。
+ */
+async function uploadBlob(blob: Blob, filename: string): Promise<string> {
+  const url = await upload.value.upload(blob, filename);
+  if (!isSafeImageUrl(url)) throw new Error('unsafe-url');
+  return url;
+}
+
 async function rotate(degrees: 90 | -90) {
   if (rotating.value) return;
   const target = trackSelectedImage();
@@ -776,7 +788,7 @@ async function rotate(degrees: 90 | -90) {
     );
     if (blob.size > upload.value.maxSize) throw new Error('too-large');
 
-    const url = await upload.value.upload(blob, 'rotate.png');
+    const url = await uploadBlob(blob, 'rotate.png');
     if (target.update({ src: url, width: null, height: null })) {
       toasts.success(t.value('image.rotated'));
     }
@@ -814,7 +826,7 @@ async function onCropped(blob: Blob) {
   const notice = toasts.loading(t.value('image.uploading'));
   try {
     if (blob.size > upload.value.maxSize) throw new Error('too-large');
-    const url = await upload.value.upload(blob, 'crop.png');
+    const url = await uploadBlob(blob, 'crop.png');
     target?.update({ src: url, width: null, height: null });
   } catch {
     toasts.error(t.value('image.uploadFailed'));

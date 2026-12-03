@@ -15,6 +15,7 @@ import {
   type UploadHandler
 } from '../upload';
 import { isBrowser } from '../utils/env';
+import { isSafeImageUrl } from '../utils/url';
 
 export type UploadErrorCode = 'too-large' | 'unsupported' | 'failed';
 
@@ -460,6 +461,11 @@ async function finishUpload(
   } catch {
     // Reported after the destroyed-view guard below.
   }
+
+  // 上传回调返回的 URL 也是宿主代码产物，和粘贴进来的 HTML 一样不可信：
+  // `javascript:` 或 `data:text/html` 的 src 会原样写进节点属性。按失败处理，
+  // 占位符由 flush 统一清掉，不留下半个节点。
+  if (url != null && !isSafeImageUrl(url)) url = null;
 
   if (view.isDestroyed) return;
   if (url === null) {
