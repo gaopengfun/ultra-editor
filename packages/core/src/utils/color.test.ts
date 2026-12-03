@@ -1,8 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { contrastText, hexToHsv, hsvToHex, normalizeHex, readableInk } from './color';
+
+const env = vi.hoisted(() => ({ browser: true }));
+
+vi.mock('./env', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./env')>();
+  return { ...actual, isBrowser: () => env.browser };
+});
 
 const DARK = '#1f2937';
 const LIGHT = '#ffffff';
+
+afterEach(() => {
+  env.browser = true;
+});
 
 describe('contrastText', () => {
   it('puts dark text on a light fill and white text on a dark one', () => {
@@ -69,8 +80,31 @@ describe('readableInk', () => {
   it('declines backgrounds it cannot measure', () => {
     expect(readableInk('')).toBeNull();
     expect(readableInk('transparent')).toBeNull();
-    expect(readableInk('yellow')).toBeNull();
     expect(readableInk('hsl(0 0% 100%)')).toBeNull();
+    expect(readableInk('var(--ue-primary)')).toBeNull();
+  });
+
+  it('derives ink for CSS named colours the browser can resolve', () => {
+    // 命名色没有可读的通道，但浏览器知道它们是什么颜色。
+    expect(readableInk('black')).toBe(LIGHT);
+    expect(readableInk('navy')).toBe(LIGHT);
+    expect(readableInk('  Navy  ')).toBe(LIGHT);
+  });
+
+  it('picks dark ink for named light fills instead of writing white text', () => {
+    expect(readableInk('yellow')).toBe(DARK);
+    expect(readableInk('white')).toBe(DARK);
+  });
+
+  it('declines a keyword the browser does not recognise', () => {
+    expect(readableInk('notacolor')).toBeNull();
+  });
+
+  it('declines named colours without a DOM to resolve them', () => {
+    env.browser = false;
+    expect(readableInk('black')).toBeNull();
+    // 能直接解析的格式不依赖 DOM，SSR 下照常派生。
+    expect(readableInk('#111111')).toBe(LIGHT);
   });
 
   it('declines fully transparent and malformed alpha channels', () => {

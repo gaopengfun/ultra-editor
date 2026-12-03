@@ -1,3 +1,5 @@
+import { isBrowser } from './env';
+
 function parseColor(color: string): [number, number, number] | null {
   const c = color.trim();
   const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(c);
@@ -108,17 +110,41 @@ const contrastRatio = (a: number, b: number) =>
 const INK_DARK_LUMINANCE = relativeLuminance([0x1f, 0x29, 0x37]);
 const INK_LIGHT_LUMINANCE = 1;
 
-export function contrastText(color: string): string {
-  const rgb = parseColor(color);
-  if (!rgb) return INK_LIGHT;
+function inkFor(rgb: [number, number, number]): string {
   const background = relativeLuminance(rgb);
   const onDark = contrastRatio(background, INK_DARK_LUMINANCE);
   const onLight = contrastRatio(background, INK_LIGHT_LUMINANCE);
   return onDark > onLight ? INK_DARK : INK_LIGHT;
 }
 
+export function contrastText(color: string): string {
+  const rgb = parseColor(color);
+  return rgb ? inkFor(rgb) : INK_LIGHT;
+}
+
 /** 这些取值表示「没有背景」，而不是一种可以测量的颜色。 */
 const UNPAINTABLE = /^(?:transparent|inherit|initial|unset|revert|revert-layer|currentcolor)$/i;
+
+/** 只有纯字母关键字交给浏览器解析；hsl()/var() 等形式本来就不在测量范围内。 */
+const NAMED_COLOR = /^[a-z]+$/i;
+
+/**
+ * 命名色（`black`、`navy`……）没有可解析的通道，借浏览器解析成 rgb()。
+ *
+ * 非浏览器环境没有 DOM 可借，返回 null，调用方退回「不派生」而不是猜一个
+ * 会被持久化的颜色。非法关键字不会写进 style，据此判空，避免把继承来的
+ * 默认黑色当成用户选中的填充色。
+ */
+function resolveNamedColor(color: string): [number, number, number] | null {
+  if (!isBrowser() || !NAMED_COLOR.test(color)) return null;
+  const probe = document.createElement('span');
+  probe.style.color = color;
+  if (!probe.style.color) return null;
+  const rgb = parseColor(window.getComputedStyle(probe).color);
+  /* v8 ignore next -- 合法 color 值在浏览器里必然回读为 rgb()/rgba()，此处只为收窄类型 */
+  if (!rgb) return null;
+  return rgb;
+}
 
 function alphaOf(color: string): number {
   const match = /^rgba?\((.*)\)$/i.exec(color.trim());
@@ -133,15 +159,19 @@ function alphaOf(color: string): number {
  * 为背景推导文字色；背景无法测量时返回 null。
  *
  * `contrastText` 对无法解析的颜色故意回答白色，这对只拿着一个颜色的调用方没问题。
- * 表格单元格不同：背景来自任意导入的 HTML，一个命名色或透明填充会让这个兜底
- * 变成不可见的白字并被持久化。这些情况干脆不派生颜色，沿用主题自己的文字色。
+ * 表格单元格不同：背景来自任意导入的 HTML，一个半透明或无法测量的填充会让这个
+ * 兜底变成不可见的白字并被持久化。这些情况干脆不派生颜色，沿用主题自己的文字色；
+ * 命名色在浏览器里能换算成 RGB，所以不在此列。
  */
 export function readableInk(color: string): string | null {
   const value = color.trim();
   if (!value || UNPAINTABLE.test(value)) return null;
-  if (!parseColor(value)) return null;
+  // 命名色本身没有通道信息，只有浏览器能把它换算成 RGB；其余无法解析的
+  // 写法（hsl()、var()）仍按不可测处理。
+  const rgb = parseColor(value) ?? resolveNamedColor(value);
+  if (!rgb) return null;
   const alpha = alphaOf(value);
   // 只对完全不透明的背景派生文字色：半透明色要先与页面底色合成才能测量，
   // 直接拿原始 RGB 会把 rgba(0, 0, 0, 0.1) 当成纯黑而写出白字。
-  return Number.isFinite(alpha) && alpha === 1 ? contrastText(value) : null;
+  return Number.isFinite(alpha) && alpha === 1 ? inkFor(rgb) : null;
 }
