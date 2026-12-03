@@ -479,15 +479,38 @@ interface ListItem {
  *
  * 不能无条件取最后一项——最后一项可能是更深的嵌套项，空行后的外层续段落
  * 会被它吞掉，往返后段落从外层移进内层。
+ *
+ * 归属也不能只查 `levelStack`：层级按“2 空格一层”近似划分，而有序列标记的
+ * 内容列随编号位数变宽（`100. ` 比 `  - ` 还宽），深层项的缩进可能反而更小；
+ * 被更浅项截断层级栈的项也仍可能是空行段落的合法所有者。
+ *
+ * 于是这里维护一个“从后往前看缩进严格更小”的单调栈：后来项的内容列不小于
+ * 栈顶时，任何阈值下它都比栈顶更晚命中，把栈顶直接压掉。栈顶始终是最后创建
+ * 的一项，栈内缩进严格递增，归属查询改为二分，不再随项数反向扫描。
  */
-function ownerOf(items: ListItem[], line: string): ListItem {
+function ownerOf(stack: ListItem[], line: string): ListItem {
   const spaces = /^\s*/.exec(line)![0].length;
-  for (let index = items.length - 1; index >= 0; index--) {
-    if (items[index].indent <= spaces) return items[index];
+  let low = 0;
+  let high = stack.length - 1;
+  let found = -1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    if (stack[middle].indent <= spaces) {
+      found = middle;
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
   }
-  // 扫描循环只把缩进至少 2 格的行送进来，而顶层项的内容列就是 2，循环必然命中。
-  /* v8 ignore next */
-  return items[items.length - 1];
+  // 没有内容列不超过该行的项时（如唯一的 `100. ` 内容列是 5，而段落只缩进
+  // 3 格），仍归最后一项——单调栈栈顶就是最后创建的一项。
+  return found === -1 ? stack[stack.length - 1] : stack[found];
+}
+
+/** 把新项并入归属单调栈：压掉缩进不小于它的旧项。 */
+function trackOwner(stack: ListItem[], item: ListItem) {
+  while (stack.length && stack[stack.length - 1].indent >= item.indent) stack.pop();
+  stack.push(item);
 }
 
 /** 某一层当前的最近一项，以及它所在 run 的父项（顶层 run 没有父项）。 */
@@ -691,6 +714,8 @@ function blocksToHTML(lines: string[], tight = false): string {
       // O(1) 取到父项，不必反向扫描 items。创建更浅的项会截断更深的层——
       // 那些子树已经结束，之后重新缩进时要按新父项重新计算。
       const levelStack: Array<LevelState | undefined> = [];
+      // 空行后缩进段落的归属栈：缩进严格递增的单调栈，查询时二分。
+      const ownerStack: ListItem[] = [];
       // 正在写入的续行目标。空行后的缩进段落可能回到外层项，此时它不等于最后
       // 一项（非空行惰性续行才无条件归最后一项）。
       let activeIndent = 0;
@@ -739,6 +764,7 @@ function blocksToHTML(lines: string[], tight = false): string {
               run !== undefined && run.ordered === item.ordered && run.marker === item.marker;
             const from = items.length;
             items.push(item);
+            trackOwner(ownerStack, item);
             if (previous && opensNested) {
               // 嵌套列表作为父项块序列中的一块，渲染时落在它前面的内容之后。
               previous.blocks.push({ kind: 'list', from });
@@ -779,7 +805,7 @@ function blocksToHTML(lines: string[], tight = false): string {
         const next = lines[nextAt] ?? '';
         if (isBlank(lines[index]) && /^\s{2,}\S/.test(next)) {
           // 空行属于它后面那一行的所有者，而不是最后一个（可能更深的）项。
-          const owner = ownerOf(items, next);
+          const owner = ownerOf(ownerStack, next);
           const tail = owner.blocks[owner.blocks.length - 1];
           let blockLines: string[];
           if (tail.kind === 'lines') {
@@ -829,6 +855,7 @@ function blocksToHTML(lines: string[], tight = false): string {
                 blocks: [{ kind: 'lines', lines: contentLines }]
               };
               items.push(item);
+              trackOwner(ownerStack, item);
               levelStack.length = level + 1;
               levelStack[level] = { item, owner: open.owner };
               activeIndent = indent;

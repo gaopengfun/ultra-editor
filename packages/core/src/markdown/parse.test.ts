@@ -607,6 +607,21 @@ describe('block markdown', () => {
     );
   });
 
+  it('空行后的缩进段落归内容列不超出它的最近一项', () => {
+    // 归属按“内容列”而不是“当前仍开放的层”判断：`101. c` 关闭了更深的层，
+    // 但 4 格缩进的段落仍然落在内容列为 4 的 b 里。用层级栈直接替代会把它
+    // 错挂到 c 上，所以归属查询必须保留缩进比较。
+    expect(markdownToHTML('100. a\n  - b\n101. c\n\n    para')).toBe(
+      '<ol start="100"><li>a<ul><li>b<p>para</p></li></ul></li><li>c</li></ol>'
+    );
+  });
+
+  it('没有内容列匹配时缩进段落归最后一项', () => {
+    // 唯一项的内容列是 5（`100. `），3 格缩进小于它；此时没有可匹配的项，
+    // 段落仍归最后一项，而不是丢掉。
+    expect(markdownToHTML('100. a\n\n   para')).toBe('<ol start="100"><li>a<p>para</p></li></ol>');
+  });
+
   it('非空行惰性续行归最内层项', () => {
     expect(markdownToHTML('- a\n  - b\n  hello')).toBe(
       '<ul><li>a<ul><li>b\nhello</li></ul></li></ul>'
@@ -646,6 +661,24 @@ describe('block markdown', () => {
     const large = fastestParse(sample(16000));
 
     expect(large / small).toBeLessThanOrEqual(32);
+  });
+
+  it('scans a long blank-separated nested list in linear time', () => {
+    // 每项后面跟一个回到外层的缩进段落。归属查询要跳过此前所有更深项的
+    // 缩进；旧实现对每次查询反向扫 `items`，项数翻倍耗时成四倍增长。
+    const sample = (items: number) =>
+      '- root\n' +
+      Array.from(
+        { length: items },
+        (_unused, index) => `  - item ${index}\n\n  para ${index}`
+      ).join('\n');
+
+    markdownToHTML(sample(200)); // 预热，别让首次调用的解析开销压到小样本上
+    const small = fastestParse(sample(1000));
+    const large = fastestParse(sample(8000));
+
+    // 8 倍输入、线性实现约 8 倍；二次方会到 64 倍。阈值留足 CI 抖动余量。
+    expect(large / small).toBeLessThanOrEqual(12);
   });
 
   it('scans a long alternating same-level list in linear time', () => {
