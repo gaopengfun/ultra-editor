@@ -100,6 +100,14 @@ describe('readableInk', () => {
     expect(readableInk('notacolor')).toBeNull();
   });
 
+  it('caches a resolved named colour instead of probing the DOM again', () => {
+    const spy = vi.spyOn(document, 'createElement');
+    expect(readableInk('rebeccapurple')).toBe(LIGHT);
+    expect(readableInk('rebeccapurple')).toBe(LIGHT);
+    expect(spy.mock.calls.filter(([tag]) => tag === 'span')).toHaveLength(1);
+    spy.mockRestore();
+  });
+
   it('declines named colours without a DOM to resolve them', () => {
     env.browser = false;
     expect(readableInk('black')).toBeNull();

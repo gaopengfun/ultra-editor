@@ -783,7 +783,9 @@ describe('block markdown', () => {
     const small = fastestParse(sample(1000));
     const large = fastestParse(sample(16000));
 
-    expect(large / small).toBeLessThanOrEqual(32);
+    // 16 倍输入，线性实现约 16 倍，二次方会到 256 倍。阈值 40 是防抖动的
+    // 余量（慢机器实测偶发 33 倍），不是性能目标。
+    expect(large / small).toBeLessThanOrEqual(40);
   });
 
   it('scans unmatched emphasis delimiters in linear time', () => {

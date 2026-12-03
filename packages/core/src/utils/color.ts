@@ -128,6 +128,9 @@ const UNPAINTABLE = /^(?:transparent|inherit|initial|unset|revert|revert-layer|c
 /** 只有纯字母关键字交给浏览器解析；hsl()/var() 等形式本来就不在测量范围内。 */
 const NAMED_COLOR = /^[a-z]+$/i;
 
+/** 命名色是有限集合，缓存成功后每个单元格就不用再建探测元素。 */
+const namedColorCache = new Map<string, [number, number, number]>();
+
 /**
  * 命名色（`black`、`navy`……）没有可解析的通道，借浏览器解析成 rgb()。
  *
@@ -137,12 +140,16 @@ const NAMED_COLOR = /^[a-z]+$/i;
  */
 function resolveNamedColor(color: string): [number, number, number] | null {
   if (!isBrowser() || !NAMED_COLOR.test(color)) return null;
+  const key = color.toLowerCase();
+  const cached = namedColorCache.get(key);
+  if (cached) return cached;
   const probe = document.createElement('span');
   probe.style.color = color;
   if (!probe.style.color) return null;
   const rgb = parseColor(window.getComputedStyle(probe).color);
   /* v8 ignore next -- 合法 color 值在浏览器里必然回读为 rgb()/rgba()，此处只为收窄类型 */
   if (!rgb) return null;
+  namedColorCache.set(key, rgb);
   return rgb;
 }
 
