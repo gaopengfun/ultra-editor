@@ -40,10 +40,19 @@ interface GhostMeta {
   clear?: true;
 }
 
-const ghostKey = new PluginKey<GhostState | null>('ueGhostText');
+/**
+ * `dismissed` 回答“建议为什么消失”：Esc/Tab 是作者的明确表态，不该马上再问一次；
+ * 输入或移动光标只是让旧建议过期，作者还在写，稍后应照常重新请求。
+ */
+interface GhostPluginState {
+  suggestion: GhostState | null;
+  dismissed: boolean;
+}
+
+const ghostKey = new PluginKey<GhostPluginState>('ueGhostText');
 
 export function ghostSuggestion(state: EditorState): GhostState | null {
-  return ghostKey.getState(state) ?? null;
+  return ghostKey.getState(state)?.suggestion ?? null;
 }
 
 function ghostWidget(text: string, hint: string): HTMLElement {
@@ -141,24 +150,29 @@ export const GhostText = Extension.create<GhostTextOptions>({
   addProseMirrorPlugins() {
     const options = this.options;
     return [
-      new Plugin<GhostState | null>({
+      new Plugin<GhostPluginState>({
         key: ghostKey,
 
         state: {
-          init: () => null,
+          init: () => ({ suggestion: null, dismissed: false }),
           apply(tr, current) {
             const meta = tr.getMeta(ghostKey) as GhostMeta | undefined;
-            if (meta?.clear) return null;
-            if (meta?.set) return meta.set;
-            // Any edit or cursor move makes the suggestion stale.
-            if (tr.docChanged || tr.selectionSet) return null;
+            // Esc、Tab 接受以及错误清空都走 `clear`：这是“用户主动关闭”，
+            // update 里据此跳过重排。
+            if (meta?.clear) return { suggestion: null, dismissed: true };
+            if (meta?.set) return { suggestion: meta.set, dismissed: false };
+            // Any edit or cursor move makes the suggestion stale. 作者仍在写，
+            // 记下的是“过期”而不是“关闭”，下一次空闲应当重新请求。
+            if (tr.docChanged || tr.selectionSet) {
+              return { suggestion: null, dismissed: false };
+            }
             return current;
           }
         },
 
         props: {
           decorations(state) {
-            const suggestion = ghostKey.getState(state);
+            const suggestion = ghostSuggestion(state);
             if (!suggestion || !isBrowser()) return DecorationSet.empty;
             return DecorationSet.create(state.doc, [
               Decoration.widget(
@@ -253,14 +267,16 @@ export const GhostText = Extension.create<GhostTextOptions>({
               const previous = ghostKey.getState(prevState);
 
               // A suggestion is on screen: nothing to schedule.
-              if (current) return;
+              if (current?.suggestion) return;
 
-              // One just went away — accepted with Tab, or dismissed with Esc.
-              // Abort whatever is still streaming: Esc changes neither the doc nor
-              // the selection, so without this the request runs on and its next
-              // chunk puts the dismissed suggestion straight back on screen.
-              if (previous) {
+              // 建议刚刚消失——可能是 Tab 接受、Esc 关闭，也可能是编辑或移动光标
+              // 让它过期。无论哪种都中止还在流的请求：Esc 既不改文档也不改选区，
+              // 不中止的话请求会继续跑，下一个分片又把已关闭的建议放回屏幕上。
+              if (previous?.suggestion) {
                 cancel();
+                // 主动关闭后不再追问；输入或移动只是让建议过期，
+                // 按 delay 重新排队，否则补全会停摆到下一次编辑。
+                if (!current?.dismissed) schedule(editorView);
                 return;
               }
 

@@ -275,6 +275,21 @@ describe('chrome', () => {
     expect(wrapper.find('.ue-toolbar').exists()).toBe(false);
   });
 
+  it('只读挂载后切可编辑，列宽拖拽插件存在', async () => {
+    await mountEditor({ editable: false, modelValue: TABLE });
+
+    await wrapper.setProps({ editable: true });
+
+    // 上游 Table 扩展只在构造期读 `editor.isEditable` 决定是否注册列宽插件；
+    // 以只读构造的编辑器切回可编辑后，插件必须仍然在。prosemirror-tables 的
+    // key 是 `tableColumnResizing$`，大小写与插件名并不完全一致。`key` 是
+    // Plugin 的运行时字段，类型声明里没有，只能从这里读。
+    const names = editor.state.plugins.map((plugin) =>
+      String((plugin as unknown as { key: string }).key).toLowerCase()
+    );
+    expect(names.some((name) => name.includes('columnresizing'))).toBe(true);
+  });
+
   it('hands the height bounds to the stylesheet as custom properties', async () => {
     await mountEditor({ minHeight: '360px', maxHeight: '720px' });
 
@@ -630,6 +645,78 @@ describe('markdown source mode', () => {
     // The textarea is what the author is looking at, so it has to move too.
     expect(textarea().element.value).toBe('# 从外面塞进来');
     expect(editor.getHTML()).toBe('<h1>从外面塞进来</h1><p></p>');
+  });
+
+  it('源码模式下宿主改写 modelValue，退出后内容不丢失', async () => {
+    await mountEditor({ modelValue: '<p>旧内容</p>' });
+    await sourceToggle().trigger('click');
+
+    await wrapper.setProps({ modelValue: '<p>宿主新内容</p>' });
+
+    // 文档和屏幕上的 textarea 必须是同一份真相，否则退出时旧 textarea 会盖掉宿主的写入。
+    expect(textarea().element.value).toBe('宿主新内容');
+    expect(api().getMarkdown()).toBe('宿主新内容');
+
+    await exitButton().trigger('click');
+
+    expect(editor.getHTML()).toBe('<p>宿主新内容</p>');
+    expect(api().getHTML()).toContain('宿主新内容');
+    expect(api().getMarkdown()).toBe('宿主新内容');
+  });
+
+  it('源码模式下 setContent 同步 textarea，退出后不覆盖', async () => {
+    await mountEditor({ modelValue: '<p>正文</p>' });
+    await sourceToggle().trigger('click');
+
+    api().setContent('<h2>宿主替换</h2>');
+    await nextTick();
+
+    expect(textarea().element.value).toBe('## 宿主替换');
+    // 尾部空段落是 trailing-node 插件补的，序列化回 Markdown 时为空白。
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual(['<h2>宿主替换</h2><p></p>']);
+
+    await exitButton().trigger('click');
+
+    expect(editor.getHTML()).toBe('<h2>宿主替换</h2><p></p>');
+  });
+
+  it('源码模式下 clear 同步清空 textarea，退出后不恢复旧内容', async () => {
+    await mountEditor({ modelValue: '<p>正文</p>' });
+    await sourceToggle().trigger('click');
+
+    api().clear();
+    await nextTick();
+
+    expect(textarea().element.value).toBe('');
+
+    await exitButton().trigger('click');
+
+    expect(editor.getHTML()).toBe('<p></p>');
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual(['<p></p>']);
+  });
+
+  it('外部写入之后作者再编辑，以作者的版本为准', async () => {
+    await mountEditor({ modelValue: '<p>旧内容</p>' });
+    await sourceToggle().trigger('click');
+
+    await wrapper.setProps({ modelValue: '<p>宿主新内容</p>' });
+    await textarea().setValue('# 作者改的');
+    await exitButton().trigger('click');
+
+    expect(editor.getHTML()).toBe('<h1>作者改的</h1><p></p>');
+  });
+
+  it('作者把 textarea 改回原样时不写文档', async () => {
+    await mountEditor({ modelValue: '<ul><li><p>一</p></li></ul><p>正文</p>' });
+    const before = editor.getHTML();
+    await sourceToggle().trigger('click');
+
+    // 输入事件会置 dirty，但内容仍是文档自己的 Markdown，退出时不该产生事务。
+    await textarea().setValue(textarea().element.value);
+    await exitButton().trigger('click');
+
+    expect(editor.getHTML()).toBe(before);
+    expect(editor.can().undo()).toBe(false);
   });
 
   it('converts pasted markdown in the document', async () => {
@@ -1740,7 +1827,7 @@ describe('the table context menu', () => {
 });
 
 describe('the slash palette', () => {
-  const slashMenu = () => document.body.querySelector('.ue-slash');
+  const slashMenu = () => document.body.querySelector<HTMLElement>('.ue-slash');
   const slashItems = () =>
     Array.from(document.body.querySelectorAll<HTMLButtonElement>('.ue-slash .ue-menu__item'));
   const groups = () =>
@@ -1942,6 +2029,39 @@ describe('the slash palette', () => {
     expect(highlighted()).toBe('标题 3');
   });
 
+  // 面板自己不知道光标在文档里的位置：滚动后要由持有 suggestion 的一方向它重新
+  // 要锚点，所以 UltraEditor 必须把可量测的定位函数传下去。
+  it('follows the caret when the page scrolls', async () => {
+    await openPalette();
+
+    const decoration = editor.view.dom.querySelector('[data-decoration-id]') as HTMLElement;
+    vi.spyOn(decoration, 'getBoundingClientRect').mockReturnValue({
+      left: 90,
+      top: 120,
+      right: 100,
+      bottom: 140,
+      width: 10,
+      height: 20
+    } as DOMRect);
+
+    window.dispatchEvent(new Event('scroll'));
+    await nextTick();
+    await nextTick();
+
+    expect(slashMenu()?.style.left).toBe('90px');
+    // 锚在装饰节点下方 6px。
+    expect(slashMenu()?.style.top).toBe('146px');
+  });
+
+  it('closes when the author clicks somewhere else on the page', async () => {
+    await openPalette();
+
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await nextTick();
+
+    expect(slashMenu()).toBeNull();
+  });
+
   it('stays out of the way entirely when the host disables it', async () => {
     await openPalette({ ai: { provider: provider(['x']), slash: false } });
 
@@ -2026,6 +2146,69 @@ describe('AI', () => {
     await vi.waitFor(() => expect(editor.getText()).toContain('续写的内容'));
 
     expect(aiPanel()).not.toBeNull();
+  });
+
+  it('takes the toolbar and the selection bubble away while an insert generation owns the document', async () => {
+    const stream = paced(['生成的']);
+    await mountEditor({ ai: { provider: stream.provider } });
+    expect(wrapper.find('.ue-toolbar').exists()).toBe(true);
+    expect(wrapper.findComponent({ name: 'UeBubbleMenu' }).exists()).toBe(true);
+
+    api().runAI('continue');
+    await nextTick();
+
+    // 生成的临时文本就写在文档里，任何 chrome 写入都会把它当成正文交给宿主。
+    expect(wrapper.find('.ue-toolbar').exists()).toBe(false);
+    expect(wrapper.findComponent({ name: 'UeBubbleMenu' }).exists()).toBe(false);
+
+    await stream.next();
+    await vi.waitFor(() => expect(panelButton('接受')).toBeDefined());
+    panelButton('接受')?.click();
+    await flush();
+
+    expect(wrapper.find('.ue-toolbar').exists()).toBe(true);
+    expect(wrapper.findComponent({ name: 'UeBubbleMenu' }).exists()).toBe(true);
+  });
+
+  it('does not hand the provisional AI text to the host when an ordinary write lands mid-generation', async () => {
+    const stream = paced(['生成的']);
+    await mountEditor({ modelValue: '<p>正文</p>', ai: { provider: stream.provider } });
+
+    api().runAI('continue');
+    await nextTick();
+
+    // 工具栏已经撤掉，但旧按钮的事件或宿主自己派发的命令仍可能落在锁定期间的
+    // 文档上；这样的事务不得把未决的生成结果当成正文 emit 给宿主。
+    editor.commands.toggleHeading({ level: 1 });
+    await nextTick();
+
+    // 先确认这笔写入真的落进了文档，否则“没有 emit”可能只是因为命令根本没生效。
+    expect(editor.getHTML()).toContain('<h1>');
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined();
+  });
+
+  it('holds a debounced emit queued before the generation starts until the lock lifts', async () => {
+    await mountEditor({
+      modelValue: '<p>正文</p>',
+      debounce: 60,
+      ai: { provider: provider(['AI']) }
+    });
+
+    // 锁前用户自己的输入已经排进 debounce。加锁之后这次 flush 不能把文档里
+    // 未决的生成文本一并交给宿主，但也不能直接丢掉这次输入。
+    editor.commands.insertContent('x');
+    await nextTick();
+    api().runAI('continue');
+    await vi.waitFor(() => expect(panelButton('丢弃')).toBeDefined());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined();
+
+    // 丢弃让文档回到生成前，锁前那次输入必须补发一次，v-model 才不会永久滞留。
+    panelButton('丢弃')?.click();
+    await flush();
+
+    expect(wrapper.emitted('update:modelValue')).toEqual([['<p>x正文</p>']]);
   });
 
   it('collapses an accepted generation into a single undo step', async () => {

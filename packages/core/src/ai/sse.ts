@@ -90,6 +90,20 @@ export async function assertOk(response: Response): Promise<void> {
   throw new Error(`ai-request-failed: ${response.status} ${detail}`);
 }
 
+/**
+ * 守住“HTTP 200 但不是事件流”的响应。忽略 `stream: true` 的网关会回一份完整
+ * JSON，`readSSE` 在其中找不到任何 `data:` 事件，生成结果就会静默为空、看起来
+ * 像成功。这里要失败得明确，并复用 `assertOk` 那套带长度上限的 body 详情。
+ */
+export async function assertEventStream(response: Response): Promise<void> {
+  const contentType = response.headers.get('content-type');
+  // 媒体类型大小写不敏感：网关完全可能回 `Text/Event-Stream`，按原样比较
+  // 会把一份真正的事件流当成 JSON 拒掉。
+  if (contentType?.toLowerCase().includes('text/event-stream')) return;
+  const detail = await readErrorDetail(response);
+  throw new Error(`ai-non-streaming-response: ${detail}`);
+}
+
 async function readErrorDetail(response: Response): Promise<string> {
   if (!response.body) return '';
   const reader = response.body.getReader();

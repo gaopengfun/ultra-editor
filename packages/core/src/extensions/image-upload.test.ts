@@ -19,10 +19,14 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function makeEditor(options: UltraKitOptions = {}, content = '<p>正文</p>') {
+function createEditor(options: UltraKitOptions = {}, content = '<p>正文</p>') {
   const element = document.createElement('div');
   document.body.appendChild(element);
-  const editor = new Editor({ element, content, extensions: createUltraKit(options) });
+  return new Editor({ element, content, extensions: createUltraKit(options) });
+}
+
+function makeEditor(options: UltraKitOptions = {}, content = '<p>正文</p>') {
+  const editor = createEditor(options, content);
   // Park the cursor at the end of the paragraph so an upload lands after it.
   editor.commands.setTextSelection(editor.state.doc.content.size - 1);
   return editor;
@@ -189,6 +193,32 @@ describe('ImageUpload commands', () => {
     expect(editor.commands.uploadImages([imageFile()])).toBe(false);
     expect(upload).not.toHaveBeenCalled();
   });
+
+  it('文档以标题结尾时的首个 uploadImages 仍会上传', async () => {
+    // StarterKit 的 TrailingNode 会在同一次 dispatch 里追加一个段落事务；
+    // 队列若存在事务 meta 里，那次追加会把它清掉，上传永远不会启动。
+    // 这里不能用 makeEditor：它做 setTextSelection 会先触发 TrailingNode 补段落。
+    const editor = createEditor({ upload: { upload } }, '<h2>标题</h2>');
+
+    editor.commands.uploadImages([imageFile()]);
+    await flush();
+
+    expect(upload).toHaveBeenCalledTimes(1);
+  });
+
+  it('uploadImages 与 setEditable 同 tick 只上传一次', async () => {
+    // setEditable 会在同一 tick 里多次触发 view.update；同一队列只能被消费一次。
+    const editor = makeEditor({ upload: { upload } }, '<p>x</p>');
+
+    editor.commands.uploadImages([imageFile()]);
+    editor.setEditable(false);
+    await flush();
+
+    expect(upload).toHaveBeenCalledTimes(1);
+    // 落定前编辑器已转只读：不再写文档（C3），但队列仍然只消费一次。
+    expect(editor.getHTML()).not.toContain('<img');
+    expect(placeholders(editor)).toBe(0);
+  });
 });
 
 describe('ImageUpload paste', () => {
@@ -346,6 +376,26 @@ describe('ImageUpload rejection', () => {
     expect(error.size).toBe('2.00MB');
     expect(error.max).toBe('1.00MB');
     expect(editor.getHTML()).toBe(before);
+    expect(placeholders(editor)).toBe(0);
+  });
+
+  // onError 是宿主代码：它抛错不能让筛选短路，否则同批里合法的那张也不会
+  // 上传，占位符和文档就此停在半路。
+  it('滤镜回调抛错后仍上传同批的其余文件', async () => {
+    const throwingOnError = vi.fn(() => {
+      throw new Error('host error');
+    });
+    const editor = makeEditor({ upload: { upload }, onUploadError: throwingOnError });
+
+    editor.commands.uploadImages([
+      new File(['hi'], 'a.txt', { type: 'text/plain' }),
+      imageFile('ok.png')
+    ]);
+    await flush();
+
+    expect(throwingOnError).toHaveBeenCalledWith(expect.objectContaining({ code: 'unsupported' }));
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(editor.getHTML()).toContain('src="https://cdn.test/a.png"');
     expect(placeholders(editor)).toBe(0);
   });
 
@@ -540,6 +590,232 @@ describe('ImageUpload placeholder', () => {
     await flush();
 
     expect(editor.getHTML()).toBe('<p>换了内容</p>');
+  });
+
+  it('uploadImages 后同 tick clearContent 不抛 RangeError，也不静默丢图', async () => {
+    const editor = createEditor({ upload: { upload }, onUploadError }, '<p>很长的正文</p>');
+
+    editor.commands.setTextSelection(5);
+    editor.commands.uploadImages([imageFile()]);
+    editor.commands.clearContent();
+    await flush();
+
+    // 内容已被清空，原位不再有意义：不往空文档里硬塞图片，且必须上报失败，
+    // 而不是让 Promise 无声 reject（NEW-10）。
+    expect(editor.getHTML()).not.toContain('<img');
+    expect(placeholders(editor)).toBe(0);
+    expect(onUploadError).toHaveBeenCalled();
+  });
+
+  // 位置不可放置时逐张上报失败。宿主回调抛错不能让遍历中断：其余文件再也
+  // 收不到通知，微任务路径还会把异常变成未捕获异常。
+  it('位置不可放置时 onError 抛错仍逐张上报', async () => {
+    const throwingOnError = vi.fn(() => {
+      throw new Error('host error');
+    });
+    const editor = createEditor(
+      { upload: { upload }, onUploadError: throwingOnError },
+      '<p>很长的正文</p>'
+    );
+
+    editor.commands.setTextSelection(5);
+    editor.commands.uploadImages([imageFile('a.png'), imageFile('b.png')]);
+    editor.commands.clearContent();
+    await flush();
+
+    expect(throwingOnError).toHaveBeenCalledTimes(2);
+    expect(editor.getHTML()).not.toContain('<img');
+    expect(placeholders(editor)).toBe(0);
+  });
+
+  it('同位置两批上传按发起顺序落盘，即使后发起的先完成', async () => {
+    const first = deferred<string>();
+    const second = deferred<string>();
+    upload = vi
+      .fn<UploadHandler>()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const editor = makeEditor({ upload: { upload } });
+
+    editor.commands.uploadImages([imageFile('a.png')]);
+    editor.commands.uploadImages([imageFile('b.png')]);
+    await Promise.resolve();
+    expect(placeholders(editor)).toBe(2);
+
+    // B 先完成：不能抢在 A 前面落盘（IMG-2）。
+    second.resolve('https://cdn.test/second.png');
+    await flush();
+    expect(editor.getHTML()).not.toContain('https://cdn.test/second.png');
+
+    first.resolve('https://cdn.test/first.png');
+    await flush();
+
+    const html = editor.getHTML();
+    expect(placeholders(editor)).toBe(0);
+    expect(html.indexOf('https://cdn.test/first.png')).toBeLessThan(
+      html.indexOf('https://cdn.test/second.png')
+    );
+  });
+
+  it('上传在途切只读后不写文档，并上报失败', async () => {
+    const pending = deferred<string>();
+    const editor = makeEditor({ upload: { upload: () => pending.promise }, onUploadError });
+    const before = editor.getHTML();
+
+    editor.commands.uploadImages([imageFile()]);
+    await Promise.resolve();
+    expect(placeholders(editor)).toBe(1);
+
+    // 上传还没落地时用户把编辑器切成只读；完成后不能再改只读文档。
+    editor.setEditable(false);
+    pending.resolve('https://cdn.test/x.png');
+    await flush();
+
+    expect(editor.getHTML()).toBe(before);
+    expect(editor.getHTML()).not.toContain('<img');
+    expect(placeholders(editor)).toBe(0);
+    expect(onUploadError).toHaveBeenCalledWith(expect.objectContaining({ code: 'failed' }));
+  });
+
+  it('只读批次失败后释放链，恢复可编辑时同位置后一批仍能落盘', async () => {
+    const first = deferred<string>();
+    const second = deferred<string>();
+    upload = vi
+      .fn<UploadHandler>()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const editor = makeEditor({ upload: { upload }, onUploadError });
+
+    editor.commands.uploadImages([imageFile('a.png')]);
+    await Promise.resolve();
+    editor.commands.uploadImages([imageFile('b.png')]);
+    await Promise.resolve();
+
+    editor.setEditable(false);
+    first.resolve('https://cdn.test/first.png');
+    await flush();
+    // A 在只读状态下失败，但必须放行链上的那一格。
+    expect(onUploadError).toHaveBeenCalledWith(expect.objectContaining({ code: 'failed' }));
+
+    editor.setEditable(true);
+    second.resolve('https://cdn.test/second.png');
+    await flush();
+
+    expect(editor.getHTML()).toContain('https://cdn.test/second.png');
+    expect(placeholders(editor)).toBe(0);
+  });
+
+  it('占位符被 AI 生成替换后上报失败而不是静默丢图', async () => {
+    const pending = deferred<string>();
+    const editor = makeEditor(
+      { upload: { upload: () => pending.promise }, onUploadError },
+      '<p></p>'
+    );
+
+    editor.commands.uploadImages([imageFile()]);
+    await Promise.resolve();
+    expect(placeholders(editor)).toBe(1);
+
+    // AI 流式生成把空块整块替换掉，落在这个块里的占位符 decoration 随之消失。
+    editor.commands.aiStreamStart();
+    editor.commands.aiStreamSet('生成的内容');
+    expect(placeholders(editor)).toBe(0);
+
+    pending.resolve('https://cdn.test/x.png');
+    await flush();
+
+    expect(editor.getHTML()).not.toContain('<img');
+    expect(placeholders(editor)).toBe(0);
+    expect(onUploadError).toHaveBeenCalledWith(expect.objectContaining({ code: 'failed' }));
+  });
+
+  it('失败批次会释放链，不阻塞同位置的后一批', async () => {
+    const first = deferred<string>();
+    const second = deferred<string>();
+    upload = vi
+      .fn<UploadHandler>()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const editor = makeEditor({ upload: { upload }, onUploadError });
+
+    editor.commands.uploadImages([imageFile('a.png')]);
+    editor.commands.uploadImages([imageFile('b.png')]);
+    await Promise.resolve();
+
+    second.resolve('https://cdn.test/second.png');
+    await flush();
+    // A 还没落定，B 只能排队。
+    expect(editor.getHTML()).not.toContain('https://cdn.test/second.png');
+
+    first.reject(new Error('boom'));
+    await flush();
+
+    // A 失败也要放行链，否则 B 会永远卡在等 A 的那一格上。
+    expect(onUploadError).toHaveBeenCalledWith(expect.objectContaining({ code: 'failed' }));
+    expect(editor.getHTML()).toContain('https://cdn.test/second.png');
+    expect(placeholders(editor)).toBe(0);
+  });
+
+  it('占位符跨 tick 漂移后，两批仍按发起顺序落盘', async () => {
+    const first = deferred<string>();
+    const second = deferred<string>();
+    upload = vi
+      .fn<UploadHandler>()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const editor = makeEditor({ upload: { upload } }, '<p>ab</p>');
+
+    // A 在位置 2 发起并落下占位符。
+    editor.commands.setTextSelection(2);
+    editor.commands.uploadImages([imageFile('a.png')]);
+    await Promise.resolve();
+
+    // 在 A 前面插入字符，占位符漂到 3；B 在新位置 3 发起。
+    editor.commands.insertContentAt(1, 'x');
+    editor.commands.setTextSelection(3);
+    editor.commands.uploadImages([imageFile('b.png')]);
+    await Promise.resolve();
+
+    // B 先完成：不同 tick 也必须等 A 先落盘（槽键要跟着占位符漂移）。
+    second.resolve('https://cdn.test/second.png');
+    await flush();
+    expect(editor.getHTML()).not.toContain('https://cdn.test/second.png');
+
+    first.resolve('https://cdn.test/first.png');
+    await flush();
+
+    const html = editor.getHTML();
+    expect(placeholders(editor)).toBe(0);
+    expect(html.indexOf('https://cdn.test/first.png')).toBeLessThan(
+      html.indexOf('https://cdn.test/second.png')
+    );
+  });
+
+  it('onError 抛错后同位置下一批仍能 flush', async () => {
+    const first = deferred<string>();
+    const second = deferred<string>();
+    upload = vi
+      .fn<UploadHandler>()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const throwingOnError = vi.fn(() => {
+      throw new Error('host error');
+    });
+    const editor = makeEditor({ upload: { upload }, onUploadError: throwingOnError });
+
+    editor.commands.uploadImages([imageFile('a.png')]);
+    editor.commands.uploadImages([imageFile('b.png')]);
+    await Promise.resolve();
+
+    second.resolve('https://cdn.test/second.png');
+    await flush();
+    first.reject(new Error('boom'));
+    await flush();
+
+    // 宿主回调抛错不能把这一格永远锁住。
+    expect(throwingOnError).toHaveBeenCalled();
+    expect(editor.getHTML()).toContain('https://cdn.test/second.png');
+    expect(placeholders(editor)).toBe(0);
   });
 
   it('never starts uploads when torn down before the microtask runs', async () => {

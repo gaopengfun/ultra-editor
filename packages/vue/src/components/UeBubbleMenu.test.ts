@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { Editor } from '@tiptap/vue-3';
+import { AllSelection } from '@tiptap/pm/state';
+import { CellSelection } from '@tiptap/pm/tables';
 import { createTranslator, createUltraKit, type AITask } from '@ultra-editor/core';
 import UeBubbleMenu from './UeBubbleMenu.vue';
 
@@ -146,6 +148,50 @@ describe('visibility', () => {
   it('stays away in a read-only editor, where none of its actions apply', async () => {
     editor.setEditable(false);
     await select(1, 3);
+
+    expect(bubble()).toBeNull();
+  });
+
+  // TB-7：`empty` 为 false 不代表这是文本选区。点中图片/分割线得到
+  // NodeSelection，表格里框选多个单元格得到 CellSelection，两者都不该弹出
+  // 加粗/斜体——否则右击图片会同时出现图片菜单和文本气泡。
+  it('NodeSelection 不显示文本格式气泡', async () => {
+    await select(1, 3);
+    expect(bubble()).not.toBeNull();
+
+    editor.view.dom.focus();
+    editor.commands.setNodeSelection(0);
+    await nextTick();
+
+    expect(bubble()).toBeNull();
+  });
+
+  // Mod-a 绑定 `selectAll`，产生的是 AllSelection 而不是 TextSelection；它覆盖的
+  // 仍是可格式化的连续文本，气泡必须照常出现。
+  it('全选（AllSelection）仍显示文本格式气泡', async () => {
+    editor.view.dom.focus();
+    editor.commands.selectAll();
+    await nextTick();
+
+    expect(editor.view.state.selection).toBeInstanceOf(AllSelection);
+    expect(bubble()).not.toBeNull();
+  });
+
+  it('CellSelection 不显示文本格式气泡', async () => {
+    await select(1, 3);
+    expect(bubble()).not.toBeNull();
+
+    editor.commands.insertTable({ rows: 2, cols: 2 });
+    const cells: number[] = [];
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === 'tableCell') cells.push(pos);
+    });
+
+    editor.view.dom.focus();
+    editor.view.dispatch(
+      editor.state.tr.setSelection(CellSelection.create(editor.state.doc, cells[0], cells[1]))
+    );
+    await nextTick();
 
     expect(bubble()).toBeNull();
   });
@@ -381,7 +427,9 @@ describe('AI menu', () => {
     press(aiButton());
     await nextTick();
 
-    press(menuItems().find((item) => item.textContent?.trim() === '翻译'));
+    const translate = menuItems().find((item) => item.textContent?.trim() === '翻译');
+    expect(translate).toBeDefined();
+    press(translate);
     await nextTick();
 
     expect(wrapper.emitted('ai')).toEqual([['translate']]);
@@ -402,6 +450,66 @@ describe('AI menu', () => {
     await nextTick();
     expect(menuItems()).toHaveLength(0);
     expect(aiButton()?.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  // TB-2：`update()` 曾经因为 menuOpen 而保留气泡，选区塌缩后菜单还挂着，
+  // 点任务会在光标处执行——用户以为是在改原文。
+  it('子菜单打开后选区塌缩则关闭菜单', async () => {
+    wrapper.unmount();
+    editor.destroy();
+    mountBubble({ hasAI: true });
+    await select(1, 3);
+
+    press(aiButton());
+    await nextTick();
+    expect(menuItems()).not.toHaveLength(0);
+
+    await select(2, 2);
+
+    expect(bubble()).toBeNull();
+    expect(menuItems()).toHaveLength(0);
+  });
+
+  // `update()` 关菜单是同步改 ref、Vue 摘 DOM 却要等下一个 tick。这一帧里旧
+  // 菜单项仍挂在文档上，点击照样会调到 `pick()`——选区已经塌缩，任务不能执行。
+  it('does not run a task once the selection has collapsed behind the menu', async () => {
+    wrapper.unmount();
+    editor.destroy();
+    mountBubble({ hasAI: true });
+    await select(1, 3);
+
+    press(aiButton());
+    await nextTick();
+
+    // 不 await：让 DOM 留在原地，复现“塌缩后仍能点到旧菜单项”的那一帧。
+    editor.commands.setTextSelection({ from: 2, to: 2 });
+    const translate = menuItems().find((item) => item.textContent?.trim() === '翻译');
+    expect(translate).toBeDefined();
+    press(translate);
+    await nextTick();
+
+    expect(wrapper.emitted('ai')).toBeUndefined();
+    expect(bubble()).toBeNull();
+  });
+
+  // 同一帧的另一种竞态：选区被换成节点选区（如点中图片）。任务同样不该执行。
+  it('does not run a task once the selection has become a node selection behind the menu', async () => {
+    wrapper.unmount();
+    editor.destroy();
+    mountBubble({ hasAI: true });
+    await select(1, 3);
+
+    press(aiButton());
+    await nextTick();
+
+    editor.commands.setNodeSelection(0);
+    const translate = menuItems().find((item) => item.textContent?.trim() === '翻译');
+    expect(translate).toBeDefined();
+    press(translate);
+    await nextTick();
+
+    expect(wrapper.emitted('ai')).toBeUndefined();
+    expect(bubble()).toBeNull();
   });
 
   it('keeps the bubble alive while its own menu holds the focus', async () => {

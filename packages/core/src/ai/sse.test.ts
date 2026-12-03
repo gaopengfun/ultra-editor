@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assertOk, readSSE } from './sse';
+import { assertEventStream, assertOk, readSSE } from './sse';
 
 const encoder = new TextEncoder();
 
@@ -270,6 +270,41 @@ describe('readSSE', () => {
     controller.abort();
 
     expect((await stream.next()).done).toBe(true);
+  });
+});
+
+describe('assertEventStream', () => {
+  it('accepts an event-stream response, charset suffix included', async () => {
+    const response = new Response('', {
+      headers: { 'content-type': 'text/event-stream; charset=utf-8' }
+    });
+    await expect(assertEventStream(response)).resolves.toBeUndefined();
+  });
+
+  it('识别大小写不同的事件流 content-type', async () => {
+    // 媒体类型按 RFC 9110 大小写不敏感，不能只认全小写。
+    const response = new Response('', {
+      headers: { 'content-type': 'Text/Event-Stream; charset=utf-8' }
+    });
+    await expect(assertEventStream(response)).resolves.toBeUndefined();
+  });
+
+  it('throws with a body detail truncated to 300 chars for a JSON response', async () => {
+    // 网关忽略了 `stream: true`：回一份 JSON 文档而不是事件流。
+    const response = new Response('j'.repeat(500), {
+      status: 200,
+      headers: { 'content-type': 'application/json' }
+    });
+
+    await expect(assertEventStream(response)).rejects.toThrow(
+      /^ai-non-streaming-response: j{300}$/
+    );
+  });
+
+  it('treats a response with no content-type as non-streaming', async () => {
+    const response = { headers: new Headers(), body: null } as unknown as Response;
+
+    await expect(assertEventStream(response)).rejects.toThrow('ai-non-streaming-response: ');
   });
 });
 

@@ -41,6 +41,8 @@ const flipH = ref(false);
 const flipV = ref(false);
 const loading = ref(false);
 const exporting = ref(false);
+// 源图字节拿到了也可能解码不了（404、损坏文件）：此时 stage 会一直空白。
+const failed = ref(false);
 const stage = ref<HTMLElement>();
 
 // Invalidates in-flight loads: reopening the dialog fast enough would otherwise
@@ -71,13 +73,26 @@ watch(
   { immediate: true }
 );
 
+/**
+ * 预览 transform 后占据的宽高：四分之一圈会交换两条轴。
+ *
+ * 适配舞台必须用这个包围盒而不是原图尺寸，否则横图旋转后会在纵向溢出
+ * `overflow: hidden` 的 stage，裁剪框手柄落到可视区外。
+ */
+const rotated = computed(() =>
+  rotate.value % 180 === 0
+    ? { width: natural.value.width, height: natural.value.height }
+    : { width: natural.value.height, height: natural.value.width }
+);
+
 const scale = computed(() => {
   // 读取版本号，把 ResizeObserver 的通知变成 computed 的响应式依赖。
   void stageVersion.value;
   const el = stage.value;
-  if (!el || !natural.value.width) return 1;
+  // 还未解码时旋转后的某一轴可能是 0，避免除以 0。
+  if (!el || rotated.value.width * rotated.value.height === 0) return 1;
   const box = el.getBoundingClientRect();
-  return Math.min(box.width / natural.value.width, box.height / natural.value.height, 1);
+  return Math.min(box.width / rotated.value.width, box.height / rotated.value.height, 1);
 });
 
 const cropStyle = computed(() => ({
@@ -102,10 +117,15 @@ async function load(src: string) {
   revoke();
   const token = ++loadToken;
   loading.value = true;
+  failed.value = false;
   try {
     const blob = await (props.fetchImage
       ? props.fetchImage(src)
-      : fetch(src, { credentials: 'same-origin' }).then((response) => response.blob()));
+      : fetch(src, { credentials: 'same-origin' }).then((response) => {
+          // 错误响应体不是图片；抛出去走 URL 兜底，避免把 404 页面当图片解码。
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          return response.blob();
+        }));
     if (token !== loadToken) return;
     objectUrl.value = URL.createObjectURL(blob);
   } catch {
@@ -121,7 +141,13 @@ async function load(src: string) {
 function onImageLoad(event: Event) {
   const img = event.target as HTMLImageElement;
   natural.value = { width: img.naturalWidth, height: img.naturalHeight };
+  failed.value = false;
   reset();
+}
+
+function onImageError() {
+  failed.value = true;
+  emit('error', props.t('image.loadFailed'));
 }
 
 function reset() {
@@ -278,6 +304,13 @@ onBeforeUnmount(() => {
     <div ref="stage" class="ue-crop__stage">
       <div v-if="loading" class="ue-crop__loading">…</div>
 
+      <div v-else-if="failed" class="ue-crop__error">
+        <span>{{ t('image.loadFailed') }}</span>
+        <button type="button" class="ue-btn" @click="load(props.src)">
+          {{ t('image.retry') }}
+        </button>
+      </div>
+
       <div
         v-else-if="objectUrl"
         class="ue-crop__canvas"
@@ -285,7 +318,14 @@ onBeforeUnmount(() => {
           transform: `rotate(${rotate}deg) scale(${flipH ? -1 : 1}, ${flipV ? -1 : 1})`
         }"
       >
-        <img class="ue-crop__img" :src="objectUrl" :style="imageStyle" alt="" @load="onImageLoad" />
+        <img
+          class="ue-crop__img"
+          :src="objectUrl"
+          :style="imageStyle"
+          alt=""
+          @load="onImageLoad"
+          @error="onImageError"
+        />
 
         <div class="ue-crop__box" :style="cropStyle" @mousedown="startDrag($event, 'move')">
           <span
@@ -314,6 +354,7 @@ onBeforeUnmount(() => {
         class="ue-btn"
         :title="t('image.rotateCcw')"
         :aria-label="t('image.rotateCcw')"
+        :disabled="failed"
         @click="turn(-1)"
       >
         <UeIcon name="rotateCcw" />
@@ -323,6 +364,7 @@ onBeforeUnmount(() => {
         class="ue-btn"
         :title="t('image.rotateCw')"
         :aria-label="t('image.rotateCw')"
+        :disabled="failed"
         @click="turn(1)"
       >
         <UeIcon name="rotateCw" />
@@ -358,7 +400,12 @@ onBeforeUnmount(() => {
 
     <template #footer>
       <button type="button" class="ue-btn" @click="close">{{ t('common.cancel') }}</button>
-      <button type="button" class="ue-btn ue-btn--primary" :disabled="exporting" @click="confirm">
+      <button
+        type="button"
+        class="ue-btn ue-btn--primary"
+        :disabled="exporting || failed"
+        @click="confirm"
+      >
         {{ t('common.confirm') }}
       </button>
     </template>

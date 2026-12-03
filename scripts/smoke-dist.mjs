@@ -74,6 +74,18 @@ async function assertExportTargets(packageDir) {
 await assertExportTargets('packages/core');
 await assertExportTargets('packages/vue');
 
+// 根 `engines` 只约束仓库自身的开发环境；消费者安装时读到的是各发布包自己的
+// `package.json`，所以两个发布包必须各自声明同一 Node 范围，否则发布后形同虚设。
+const rootPkg = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8'));
+for (const packageDir of ['packages/core', 'packages/vue']) {
+  const pkg = JSON.parse(await readFile(resolve(root, packageDir, 'package.json'), 'utf8'));
+  assert.equal(
+    pkg.engines?.node,
+    rootPkg.engines.node,
+    `${packageDir} engines.node is missing or differs from the root`
+  );
+}
+
 // 样式表以源码形式发布：它自己的 `@import` 依赖图必须完整。
 const stylesDir = resolve(root, 'packages/core/styles');
 const indexCss = await readFile(resolve(stylesDir, 'index.css'), 'utf8');

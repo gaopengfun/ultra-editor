@@ -109,6 +109,31 @@ describe('UePrompt', () => {
     await expect(settled).resolves.toBe('https://enter.example.com');
   });
 
+  // Vue 的 v-model 在组字期间不更新，此时确认拿到的还是旧值（甚至空值）。
+  // Enter 是输入法选词的键，不是对对话框的确认。
+  it('does not confirm on Enter while the IME is composing', async () => {
+    render();
+    const { settled } = await open({ title: '插入链接', value: '旧值' });
+
+    const event = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      isComposing: true,
+      bubbles: true,
+      cancelable: true
+    });
+    input()?.dispatchEvent(event);
+    await nextTick();
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(document.body.querySelector('.ue-dialog')).not.toBeNull();
+    expect(error()).toBeNull();
+
+    // 组合态结束后照常确认，证明上面只是被拦下，而不是挂死。
+    await type('新值');
+    confirmButton().click();
+    await expect(settled).resolves.toBe('新值');
+  });
+
   it('resolves with null on cancel', async () => {
     render();
     const { settled } = await open({ title: '插入链接' });
@@ -127,6 +152,22 @@ describe('UePrompt', () => {
     await expect(settled).resolves.toBeNull();
     await nextTick();
     expect(document.body.querySelector('.ue-dialog')).toBeNull();
+  });
+
+  // 组字时的 Escape 是取消候选词，不是取消对话框。
+  it('does not cancel on Escape while the IME is composing', async () => {
+    render();
+    const { settled } = await open({ title: '插入链接', value: '旧值' });
+
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true })
+    );
+    await nextTick();
+
+    expect(document.body.querySelector('.ue-dialog')).not.toBeNull();
+
+    cancelButton().click();
+    await expect(settled).resolves.toBeNull();
   });
 
   it('holds the dialog open and shows the message when validation fails, then clears it on edit', async () => {

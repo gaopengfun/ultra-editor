@@ -107,7 +107,12 @@ export const DEFAULT_SLASH_ITEMS: SlashItem[] = [
     labelKey: 'toolbar.columns',
     keywords: ['columns', 'card', 'fenlan'],
     icon: 'columns',
-    run: ({ editor, range }) => editor.chain().focus().deleteRange(range).insertColumns(2).run()
+    run: ({ editor, range }) => {
+      // `insertColumns` 在栏内返回 false，但同一 chain 里更早的 `deleteRange` 已经
+      // 提交——查询文本会被吞掉，且什么都不插入。先探测能力，不可行就原样保留。
+      if (!editor.can().insertColumns(2)) return false;
+      editor.chain().focus().deleteRange(range).insertColumns(2).run();
+    }
   },
   {
     key: 'hr',
@@ -194,8 +199,16 @@ export const SlashCommand = Extension.create<SlashCommandOptions>({
         startOfLine: false,
         // 代码里的 `/` 是字面字符——除号、正则、路径或注释——而不是命令调用。
         // 在这里打开面板后，按一次 Enter 就会把整个代码块变成标题。
-        allow: ({ state }) =>
-          resolveToggle(options.enabled) && !state.selection.$from.parent.type.spec.code,
+        allow: ({ state }) => {
+          if (!resolveToggle(options.enabled)) return false;
+          const { $from } = state.selection;
+          const { storedMarks } = state;
+          if ($from.parent.type.spec.code) return false;
+          // 行内 code mark 同理。storedMarks 还没写进文档，但空选区上打 code 后
+          // 输入的字符会带 mark，所以也要拦。
+          if ($from.marks().some((mark) => mark.type.spec.code)) return false;
+          return !storedMarks?.some((mark) => mark.type.spec.code);
+        },
 
         items: ({ query }) => {
           const items = typeof options.items === 'function' ? options.items() : options.items;
@@ -211,6 +224,11 @@ export const SlashCommand = Extension.create<SlashCommandOptions>({
         },
 
         command: ({ editor, range, props }) => {
+          // `allow` 只在事务里重算。面板打开后宿主切只读、或让 `enabled` getter
+          // 变成 false，都不产生事务：state.active 仍是 true，渲染层手里的 props
+          // 也还活着。执行时必须自己复查，否则会把只读文档改写掉。
+          if (!editor.isEditable) return false;
+          if (!resolveToggle(options.enabled, true)) return false;
           props.run({ editor, range, ai: options.onAI });
         },
 

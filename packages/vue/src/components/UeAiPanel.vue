@@ -1,11 +1,20 @@
+<script lang="ts">
+// 模块级计数器：`<script setup>` 里的顶层变量每个实例都会重置，同一页面挂两个
+// 编辑器时两个面板会拿到同一个叠放 id，一次 Escape 会把两个都丢掉。
+let seq = 0;
+</script>
+
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import UeIcon from './UeIcon.vue';
 import { clampToViewport } from '../composables/useFloating';
 import type { AIController } from '../composables/useAi';
-import type { MessageKey, Translator } from '@ultra-editor/core/lean';
+import { isTop, pop, push } from '../composables/useOverlayStack';
+import { isImeComposing, type MessageKey, type Translator } from '@ultra-editor/core/lean';
 
 const props = defineProps<{ controller: AIController; t: Translator }>();
+
+const OVERLAY_ID = `ai-panel-${(seq += 1)}`;
 
 const input = ref<HTMLInputElement>();
 const panel = ref<HTMLElement>();
@@ -58,26 +67,34 @@ onBeforeUnmount(() => {
   observer = null;
 });
 
-// Escape dismisses the panel from any phase. The prompt input owns it while
-// shown (it also stops the keystroke reaching the document), so only the
-// running / done / error phases need a global handler.
+// Escape 关闭面板，不分阶段：prompt 阶段没有关闭按钮/底栏，空指令时「确定」
+// 还是禁用的，焦点一旦离开输入框就没有别的退路，所以统一挂在 window 捕获阶段。
 const onKey = (event: KeyboardEvent) => {
-  if (event.key !== 'Escape' || state.value.phase === 'prompt') return;
+  if (event.key !== 'Escape') return;
+  // 组字中的 Escape 是取消候选词，不是要丢弃整次生成。
+  if (isImeComposing(event)) return;
+  // 上面还压着对话框时，这一击归对话框；否则一次按键会既关对话框又丢弃生成。
+  if (!isTop(OVERLAY_ID)) return;
   event.preventDefault();
   props.controller.discard();
 };
 
+// 输入框上的 Enter 直接落在面板自己的处理器上，同样要避开组字态。
+function onEnter(event: KeyboardEvent) {
+  if (isImeComposing(event)) return;
+  event.preventDefault();
+  props.controller.submit();
+}
+
 watch(
   () => state.value.open,
-  async (open) => {
+  (open) => {
     if (open) {
       lastFocused = document.activeElement as HTMLElement | null;
+      push(OVERLAY_ID);
       window.addEventListener('keydown', onKey, true);
-      await nextTick();
-      if (state.value.phase !== 'prompt') {
-        panel.value!.querySelector<HTMLElement>('button:not([disabled])')!.focus();
-      }
     } else {
+      pop(OVERLAY_ID);
       window.removeEventListener('keydown', onKey, true);
       lastFocused?.focus?.();
       lastFocused = null;
@@ -85,7 +102,21 @@ watch(
   }
 );
 
+// 打开后把焦点放进面板。放在 post 刷新阶段：此时面板已经渲染，也不会撞上
+// 「刚打开就被丢弃」的中间态。prompt 任务丢弃后 phase 回到静止态，重开同类
+// 任务未必再有 phase 跃迁，所以打开这一步必须自己聚焦输入框。
+watch(
+  () => state.value.open,
+  (open) => {
+    if (!open) return;
+    if (state.value.phase === 'prompt') input.value?.focus();
+    else panel.value!.querySelector<HTMLElement>('button:not([disabled])')!.focus();
+  },
+  { flush: 'post' }
+);
+
 onBeforeUnmount(() => {
+  pop(OVERLAY_ID);
   window.removeEventListener('keydown', onKey, true);
   lastFocused?.focus?.();
 });
@@ -143,8 +174,7 @@ watch(
           v-model="state.instruction"
           class="ue-input"
           :placeholder="promptPlaceholder"
-          @keydown.enter.prevent="controller.submit()"
-          @keydown.esc.prevent="controller.discard()"
+          @keydown.enter="onEnter"
         />
         <button
           type="button"

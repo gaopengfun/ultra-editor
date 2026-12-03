@@ -169,6 +169,7 @@ SELECTION_TASKS: AITask[]
 ```ts
 isSafeLinkUrl(url)    // 链接协议白名单
 isSafeImageUrl(url)   // 图片协议白名单（data: 仅允许 image/*）
+isImeComposing(event: KeyboardEvent): boolean  // 这一击是否属于输入法组字，Enter / Escape 应交给 IME
 contrastText(bg)      // 依底色算出可读的文字色
 transformImage(src, transform, fetchImage?, limits?): Promise<Blob>
 rotateImage(src, 90 | -90, fetchImage?, limits?): Promise<Blob>

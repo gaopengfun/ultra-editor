@@ -131,19 +131,40 @@ onMounted(async () => {
 /* Markdown ------------------------------------------------------------------- */
 
 /**
- * Source mode: the document becomes the Markdown that describes it, in a plain
- * textarea, and comes back when the author leaves.
+ * 源码模式：文档变成描述它的 Markdown，放在纯文本 textarea 里，作者离开时再写回。
  *
- * The textarea is the source of truth while it is open — the document is only
- * ever written *from* it, never back into it. Re-deriving the text from the
- * document on each keystroke would reformat what the author is halfway through
- * typing, which is the one thing a source view must never do.
+ * textarea 打开时是权威输入，但不是唯一写入方向：宿主通过 modelValue、
+ * setContent、clear 改文档时，`syncSource` 会把文档同步进 textarea。只有作者
+ * 在 textarea 里的输入才允许反向写回文档——每次按键都从文档重新推导源码，会把
+ * 作者打到一半的内容重新格式化，而这是源码视图绝不能做的事。
  */
 const sourceMode = ref(false);
 const source = ref('');
 const sourceInput = ref<HTMLTextAreaElement>();
+// 只有作者亲手在 textarea 里改过，源码才允许反向写回文档。宿主改 modelValue
+// 或调 setContent/clear 时两边会被一起同步，这里保持 false——否则退出源码模式
+// 时会拿一份陈旧（或同文档等价）的 textarea 内容覆盖宿主刚写入的文档。
+const sourceDirty = ref(false);
+
+/**
+ * 外部写入落进隐藏的文档后，把源码视图拉到同一份真相，并清掉 dirty。
+ *
+ * textarea 是作者在源码模式下的权威输入，但它不是*唯一*的写入来源：宿主还会
+ * 通过 modelValue、setContent、clear 改文档。两种情况必须同时更新，否则屏幕上
+ * 的源码和文档各说各话，退出时旧 textarea 会静默盖掉宿主的写入。
+ */
+function syncSource() {
+  if (!sourceMode.value) return;
+  const instance = editor.value;
+  /* v8 ignore next -- 外部写入只会在编辑器挂载后发生 */
+  if (!instance) return;
+  source.value = docToMarkdown(instance.state.doc);
+  sourceDirty.value = false;
+}
 
 function applySource() {
+  // 没有作者编辑时源码视图只是文档的投影，写回去只会产生一笔空事务。
+  if (!sourceDirty.value) return;
   const instance = editor.value;
   /* v8 ignore next */
   if (!instance) return;
@@ -154,8 +175,12 @@ function applySource() {
   // — and a write is a document change, which is enough for the trailing-node
   // plugin to append a paragraph nobody typed to anything ending in a list,
   // quote, table or code block.
-  if (docToMarkdown(instance.state.doc) === source.value) return;
+  if (docToMarkdown(instance.state.doc) === source.value) {
+    sourceDirty.value = false;
+    return;
+  }
   instance.commands.setContent(markdownToHTML(source.value));
+  sourceDirty.value = false;
 }
 
 function toggleSourceMode() {
@@ -177,6 +202,8 @@ function toggleSourceMode() {
   // out before the textarea takes over as the thing being edited.
   flushEmit();
   source.value = docToMarkdown(instance.state.doc);
+  // 刚进入源码模式：屏幕上这份文本是文档的投影，还不是作者的编辑。
+  sourceDirty.value = false;
   sourceMode.value = true;
   void nextTick(() => sourceInput.value?.focus());
 }
@@ -188,6 +215,7 @@ let sourceTimer: ReturnType<typeof setTimeout> | undefined;
 const SOURCE_APPLY_DELAY = 300;
 
 function onSourceInput() {
+  sourceDirty.value = true;
   clearTimeout(sourceTimer);
   sourceTimer = setTimeout(applySource, props.debounce || SOURCE_APPLY_DELAY);
 }
@@ -200,7 +228,9 @@ const slash = reactive({
   index: 0,
   x: 0,
   y: 0,
-  command: null as ((item: SlashItem) => void) | null
+  command: null as ((item: SlashItem) => void) | null,
+  // suggestion 每次调用都重新量装饰节点，滚动后仍是光标的真实屏幕坐标。
+  clientRect: undefined as (() => DOMRect | null) | null | undefined
 });
 
 const GROUP_ORDER: SlashGroup[] = ['basic', 'insert', 'ai'];
@@ -218,10 +248,22 @@ function orderSlashItems(items: SlashItem[]): SlashItem[] {
 
 // Just the caret anchor. Keeping it inside the viewport is the palette's own
 // job — it is the only one that knows how tall it currently is.
+function anchorFrom(rect: DOMRect | null | undefined) {
+  return rect ? { x: rect.left, y: rect.bottom + 6 } : null;
+}
+
 function placeSlash(rect: DOMRect | null | undefined) {
-  if (!rect) return;
-  slash.x = rect.left;
-  slash.y = rect.bottom + 6;
+  const anchor = anchorFrom(rect);
+  if (!anchor) return;
+  slash.x = anchor.x;
+  slash.y = anchor.y;
+}
+
+// 滚动/缩放后面板靠这个函数重新定位：它自己只拿到屏幕点，量不出光标在文档里
+// 的新位置。装饰节点已经消失时返回 null，面板会自行关闭。
+function slashPosition(): { x: number; y: number } | null {
+  /* v8 ignore next -- suggestion 总会提供 clientRect，这里只防御类型层面的 null */
+  return anchorFrom(slash.clientRect?.());
 }
 
 // Opening and refiltering do the same work; only opening also raises the menu.
@@ -229,6 +271,7 @@ const syncSlash = (suggestion: SuggestionProps<SlashItem>) => {
   slash.items = orderSlashItems(suggestion.items);
   slash.index = 0;
   slash.command = (item: SlashItem) => suggestion.command(item);
+  slash.clientRect = suggestion.clientRect;
   placeSlash(suggestion.clientRect?.());
 };
 
@@ -261,6 +304,7 @@ const slashRender = () => ({
   onExit: () => {
     slash.visible = false;
     slash.command = null;
+    slash.clientRect = null;
   }
 });
 
@@ -278,7 +322,15 @@ onBeforeUnmount(() => {
 
 const editor = useEditor({
   content: props.modelValue,
-  editable: props.editable,
+  // 上游 Table 扩展在构造期用 `editor.isEditable` 决定是否注册 columnResizing
+  // 插件。只读构造会让列宽拖拽永久失效（之后再切可编辑也补不回来），所以一律
+  // 以可编辑构造，再在视图创建后同步回宿主的真实状态。
+  //
+  // 用 `onMount` 而不是 `onCreate`：mount 事件在 createView 之后同步触发，只读
+  // 编辑器不会留下一个可编辑的首帧；`onCreate` 走的是 setTimeout，宿主会先看到
+  // 一个能编辑的 DOM。
+  editable: true,
+  onMount: ({ editor: instance }) => instance.setEditable(props.editable),
   autofocus: props.autofocus,
   extensions: createLeanUltraKit({
     placeholder: () => props.placeholder ?? t.value('editor.placeholder'),
@@ -349,6 +401,9 @@ const editor = useEditor({
     }
   },
   onUpdate: ({ transaction }) => {
+    // insert 生成期间文档里是未决的模型输出。任何落在这里的普通事务都不能
+    // 把它当成正文交给宿主——丢弃生成后不会再补发 emit，v-model 会永久滞留。
+    if (ai.locked.value) return;
     // A runtime-options refresh — a locale change, or grammars arriving and
     // forcing a repaint — rewrites no content. Emitting there would hand the host
     // a `change` for a document nobody touched, and mark a pristine draft dirty.
@@ -360,6 +415,19 @@ const editor = useEditor({
 // `t` is passed as the ref, not its current value: the AI panel's strings have to
 // follow a locale change like every other component's do.
 const ai = useAi(editor, provider, t, toRef(props, 'locale'), () => props.editable);
+
+// 锁期间 `flushEmit` 只暂缓不丢值，解锁时必须把那次待发的 emit 补上，否则
+// 宿主 v-model 会永久停在生成前的状态。
+watch(
+  () => ai.locked.value,
+  (locked) => {
+    if (!locked) flushEmit();
+  }
+);
+
+// chrome 的每个写入口都会把文档（含未决的生成文本）推给宿主，所以 insert
+// 生成期间整体收起，而不是留着按钮等人点了才发现写不进去。
+const chromeInteractive = computed(() => props.editable && !ai.locked.value);
 
 watch(t, () => {
   const instance = editor.value;
@@ -378,6 +446,9 @@ let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 let pending = false;
 
 function flushEmit() {
+  // insert 生成期间文档里是未决的模型输出，此刻 emit 等于把它当成正文交给宿主；
+  // 但锁前排队的仍是用户真实输入，所以只暂缓、不清 pending —— 解锁后补发一次。
+  if (ai.locked.value) return;
   if (!pending) return;
   const instance = editor.value;
   /* v8 ignore next -- this hook is registered before useEditor tears the instance down */
@@ -416,6 +487,8 @@ watch(
     // `emitUpdate: false` stops the round trip; preserving the selection keeps the
     // caret where the author left it when a parent re-hydrates the model.
     instance.commands.setContent(value || '', { emitUpdate: false });
+    // 源码模式下隐藏的文档和屏幕上的 textarea 必须一起动，退出时才不会互相覆盖。
+    syncSource();
   }
 );
 
@@ -858,14 +931,22 @@ defineExpose({
   setMarkdown: (markdown: string) => {
     if (sourceMode.value) {
       source.value = markdown;
+      // 宿主塞进来的是新内容，按一次编辑处理，交给下面的 applySource 应用。
+      sourceDirty.value = true;
       applySource();
       return;
     }
     editor.value?.commands.setContent(markdownToHTML(markdown));
   },
-  setContent: (html: string) => editor.value?.commands.setContent(html || ''),
+  setContent: (html: string) => {
+    editor.value?.commands.setContent(html || '');
+    syncSource();
+  },
   focus: () => editor.value?.commands.focus(),
-  clear: () => editor.value?.commands.clearContent(true),
+  clear: () => {
+    editor.value?.commands.clearContent(true);
+    syncSource();
+  },
   runAI: (task: AITask) => ai.start(task)
 });
 </script>
@@ -877,7 +958,7 @@ defineExpose({
     :style="{ '--ue-min-height': minHeight, '--ue-max-height': maxHeight }"
   >
     <UeToolbar
-      v-if="editor && toolbar && editable"
+      v-if="editor && toolbar && chromeInteractive"
       :editor="editor"
       :color="currentColor"
       :has-a-i="hasAI"
@@ -961,12 +1042,14 @@ defineExpose({
       :items="slash.items"
       :index="slash.index"
       :t="t"
+      :position="slashPosition"
       @select="onSlashSelect"
       @hover="slash.index = $event"
+      @close="slash.visible = false"
     />
 
     <UeBubbleMenu
-      v-if="editor && editable"
+      v-if="editor && chromeInteractive"
       :editor="editor"
       :tasks="aiTasks"
       :has-a-i="hasAI"

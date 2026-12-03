@@ -3,10 +3,14 @@ import { mount, type VueWrapper } from '@vue/test-utils';
 import UeDialog from './UeDialog.vue';
 
 let wrapper: VueWrapper;
+let extra: VueWrapper | undefined;
 
 afterEach(() => {
+  extra?.unmount();
+  extra = undefined;
   wrapper?.unmount();
   document.body.innerHTML = '';
+  document.body.style.overflow = '';
 });
 
 const dialog = () => document.body.querySelector<HTMLElement>('.ue-dialog');
@@ -24,7 +28,8 @@ async function openDialog(props: Record<string, unknown> = {}, slots: Record<str
   return wrapper;
 }
 
-const press = (key: string, init: KeyboardEventInit = {}) =>
+// `keyCode` 是 jsdom 仍接受的遗留字段，但没有出现在 `KeyboardEventInit` 的类型里。
+const press = (key: string, init: KeyboardEventInit & { keyCode?: number } = {}) =>
   window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...init }));
 
 describe('UeDialog', () => {
@@ -102,6 +107,71 @@ describe('UeDialog', () => {
     press('Escape');
 
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false]);
+  });
+
+  // 组字时的 Escape 是取消候选词，对话框若跟着关掉，用户正在拼的内容就没了。
+  it('ignores an Escape that belongs to an IME composition', async () => {
+    await openDialog();
+
+    press('Escape', { isComposing: true });
+    press('Escape', { keyCode: 229 });
+
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined();
+  });
+
+  // 两个对话框同时开着时，一次 Escape 只能关掉最上面那个——底下那个通常正是
+  // 打开上面这个的入口，跟着一起关会让用户丢失上下文。
+  it('closes only the top-most dialog on Escape', async () => {
+    wrapper = mount(UeDialog, {
+      props: { modelValue: true, title: '底层' },
+      attachTo: document.body
+    });
+    extra = mount(UeDialog, {
+      props: { modelValue: true, title: '顶层' },
+      attachTo: document.body
+    });
+    const top = extra;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    press('Escape');
+    expect(top.emitted('update:modelValue')?.at(-1)).toEqual([false]);
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined();
+
+    // 顶层落下去之后，Escape 才轮到它下面那个。
+    await top.setProps({ modelValue: false });
+    top.unmount();
+    extra = undefined;
+    press('Escape');
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false]);
+  });
+
+  // 两层对话框叠放时，焦点陷阱归栈顶：下层若也响应 Tab，焦点就会被拉回它的
+  // 面板，用户在顶层输入框里按 Tab 永远走不出去。
+  it('只让栈顶对话框处理 Tab，下层不抢焦点', async () => {
+    wrapper = mount(UeDialog, {
+      props: { modelValue: true, title: '底层' },
+      slots: { default: '<input class="low-mid" /><button class="low-last">底层按钮</button>' },
+      attachTo: document.body
+    });
+    extra = mount(UeDialog, {
+      props: { modelValue: true, title: '顶层' },
+      slots: { default: '<input class="top-mid" /><button class="top-last">顶层按钮</button>' },
+      attachTo: document.body
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // 顶层焦点停在中间控件：栈顶不拦截，下层也不该抢走它。
+    const mid = document.body.querySelector<HTMLElement>('.top-mid');
+    mid?.focus();
+    const event = new KeyboardEvent('keydown', {
+      key: 'Tab',
+      bubbles: true,
+      cancelable: true
+    });
+    window.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(mid);
   });
 
   // 裁切器把对话框放在 `v-if` 后面挂载，且 modelValue 一开始就是 true，
@@ -245,6 +315,71 @@ describe('UeDialog', () => {
 
     // Only the close that the setProps itself represents — no extra emit.
     expect(wrapper.emitted('update:modelValue')).toBeUndefined();
+  });
+
+  // 对话框声明了 aria-modal，背景页面就不该还能滚——滚轮和触摸会穿透面板，
+  // 把后面的正文一起滚走。
+  it('locks page scrolling while open and restores it on close', async () => {
+    await openDialog();
+    expect(document.body.style.overflow).toBe('hidden');
+
+    await wrapper.setProps({ modelValue: false });
+    expect(document.body.style.overflow).toBe('');
+  });
+
+  // 宿主页面可能自己给 body 设过 overflow；关闭时恢复这个原值而不是清空。
+  it('restores an overflow the host page had already set', async () => {
+    document.body.style.overflow = 'scroll';
+    await openDialog();
+    expect(document.body.style.overflow).toBe('hidden');
+
+    await wrapper.setProps({ modelValue: false });
+    expect(document.body.style.overflow).toBe('scroll');
+  });
+
+  // 从提示框里再弹确认框时两层对话框同时存在；关掉上面那个时背景必须仍然
+  // 锁着，否则用户滚动的还是后面的页面。
+  it('keeps the page locked until the last of two dialogs closes', async () => {
+    wrapper = mount(UeDialog, {
+      props: { modelValue: true, title: '底层' },
+      attachTo: document.body
+    });
+    extra = mount(UeDialog, {
+      props: { modelValue: true, title: '顶层' },
+      attachTo: document.body
+    });
+    const top = extra;
+    expect(document.body.style.overflow).toBe('hidden');
+
+    await top.setProps({ modelValue: false });
+    top.unmount();
+    extra = undefined;
+    expect(document.body.style.overflow).toBe('hidden');
+
+    await wrapper.setProps({ modelValue: false });
+    expect(document.body.style.overflow).toBe('');
+  });
+
+  // 将来若多一条绑定入口（例如换一种打开方式），重复 bind 不能让滚动锁计数
+  // 多加一次：关闭只释放一次，多出来的那一份会把页面永久锁死。
+  it('重复绑定只加锁一次', async () => {
+    await openDialog();
+    // 从组件外部再走一次内部绑定路径，模拟第二条绑定入口。
+    (wrapper.vm as unknown as { bind: () => void }).bind();
+    expect(document.body.style.overflow).toBe('hidden');
+
+    await wrapper.setProps({ modelValue: false });
+    expect(document.body.style.overflow).toBe('');
+  });
+
+  // 通过卸载父组件关闭会跳过 watcher 的 false 分支，滚动锁必须在卸载钩子里
+  // 也释放，否则整个页面再也滚不动。
+  it('releases the scroll lock when unmounted while open', async () => {
+    wrapper = mount(UeDialog, { props: { modelValue: true }, attachTo: document.body });
+    expect(document.body.style.overflow).toBe('hidden');
+
+    wrapper.unmount();
+    expect(document.body.style.overflow).toBe('');
   });
 
   it('unbinds its key listener on unmount', async () => {

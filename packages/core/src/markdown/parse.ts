@@ -79,8 +79,13 @@ function replaceCodeSpans(text: string, frozen: Frozen): string {
   let cursor = 0;
   for (let index = 0; index < runs.length; ) {
     const run = runs[index];
-    // 反斜杠只转义开头的反引号，不转义结尾的反引号。
-    if (run.start > 0 && text[run.start - 1] === '\\') {
+    // 反斜杠只转义开头的反引号，不转义结尾的反引号；且只有奇数个前置反斜杠
+    // 才算转义——`\\` 先互相转义成一个字面反斜杠，其后的反引号仍能开代码段。
+    let backslashes = 0;
+    for (let before = run.start - 1; before >= 0 && text[before] === '\\'; before -= 1) {
+      backslashes += 1;
+    }
+    if (backslashes % 2 === 1) {
       index += 1;
       continue;
     }
@@ -125,14 +130,149 @@ function replaceCodeSpans(text: string, frozen: Frozen): string {
 const CHAR = String.raw`[^\s()]`;
 const NESTED = String.raw`\((?:${CHAR}|\(${CHAR}*\))*\)`;
 const DEST = String.raw`(?:${CHAR}|${NESTED})*`;
-const TAIL = String.raw`(?:\s+"([^"]*)")?\s*\)`;
+// 标题里的 `\"` 是转义引号，不能在这里结束标题——否则序列化器写出的整个链接/
+// 图片都退回成字面文本。`\\.` 也接住手写的其他转义。
+const TITLE = String.raw`(?:\s+"((?:\\.|[^"\\])*)")?`;
+const TAIL = String.raw`${TITLE}\s*\)`;
 
-const IMAGE = new RegExp(String.raw`!\[([^\]]*)\]\(\s*(<[^>]*>|${DEST})${TAIL}`, 'g');
-const LINK = new RegExp(String.raw`\[([^\]]*)\]\(\s*(<[^>]*>|${DEST})${TAIL}`, 'g');
+// 标签本身由 `replaceNodes` 按方括号深度配对取出，这里只负责 `](` 之后的部分；
+// sticky 锚定在闭合 `]` 的下一个字符上，和旧正则的 `\]\(` 等价。
+const PARTS = new RegExp(String.raw`\(\s*(<[^>]*>|${DEST})${TAIL}`, 'y');
 
 /** `<...>` is the escape hatch for a URL containing spaces or parentheses. */
 const bareUrl = (url: string) =>
   url.startsWith('<') && url.endsWith('>') ? url.slice(1, -1) : url;
+
+/**
+ * 标题里 `\"` 还原成字面引号。
+ *
+ * `\\` 不必在这里处理：`BACKSLASH_ESCAPE` 在链接扫描之前就把它换成了占位符，
+ * 最终的 `Frozen.resolve` 会还原成一个反斜杠。
+ */
+const unescapeTitle = (title: string) => title.replace(/\\"/g, '"');
+
+/**
+ * 一趟扫描，替换某一类节点（图片 `![` 或链接 `[`）。
+ *
+ * 标签用方括号深度配对而不是 `[^\]]*`：`[see [1]](url)` 里第一个 `]` 属于
+ * 内层方括号，提前截断会让整个链接退回字面文本。开括号压栈、闭括号弹栈，
+ * 一趟扫描保持线性。
+ *
+ * 内层节点先命中并写入输出。若外层标签跨过了这段已产出的 HTML（链接不能
+ * 嵌套链接，图片也不能嵌在自己的替代文本里），就放弃这次配对让外层退回
+ * 字面文本——否则外层会用源码切片重拼一遍，把内层节点弄丢。
+ */
+function replaceNodes(
+  text: string,
+  image: boolean,
+  render: (label: string, target: string, title: string | undefined, match: string) => string
+): string {
+  const openers: Array<{ at: number; image: boolean }> = [];
+  let out = '';
+  let cursor = 0;
+  let at = 0;
+  while (at < text.length) {
+    const char = text[at];
+    if (char === '[') {
+      // 紧邻的 `!` 决定这个方括号是图片标记还是普通链接。
+      openers.push({ at, image: text[at - 1] === '!' });
+      at += 1;
+      continue;
+    }
+    if (char === ']') {
+      const opener = openers.pop();
+      if (opener && opener.image === image) {
+        PARTS.lastIndex = at + 1;
+        const parts = PARTS.exec(text);
+        const start = opener.image ? opener.at - 1 : opener.at;
+        if (parts && start >= cursor) {
+          const end = at + 1 + parts[0].length;
+          const label = text.slice(opener.at + 1, at);
+          out +=
+            text.slice(cursor, start) + render(label, parts[1], parts[2], text.slice(start, end));
+          cursor = end;
+          at = end;
+          continue;
+        }
+      }
+      at += 1;
+      continue;
+    }
+    at += 1;
+  }
+  return out + text.slice(cursor);
+}
+
+/** 正则 `\S` 的逐字符版本；字符串结束不算一个非空白字符。 */
+const isNonSpace = (text: string, at: number) => at < text.length && !/\s/.test(text[at]);
+
+/** 正则 `\b` 使用的词字符集合。 */
+const WORD_CHAR = /[0-9A-Za-z_]/;
+
+interface EmphasisRule {
+  /** 同一趟里可互相配对的定界符；同一位置最多命中一个。 */
+  delimiters: readonly string[];
+  /** 定界符之外的额外开标记条件，比如 `_` 的词边界。 */
+  canOpen?: (text: string, at: number) => boolean;
+  /** 定界符之外的额外收标记条件，比如 `_` 的词边界。 */
+  canClose?: (text: string, at: number) => boolean;
+  wrap: (inner: string) => string;
+}
+
+/**
+ * 一趟线性扫描里完成一种强调的配对。
+ *
+ * 旧实现是四个惰性正则：每个开标记都要向后扫到串尾找收标记，一堆未配对的
+ * 定界符就能把整段拖成 O(n²)。收标记的位置只由字符本身决定，与开标记无关，
+ * 所以当前位置找不到合法收标记时，之后任何开标记也不可能找到——把它记下来
+ * 直接跳过该类型。配对成功的区间不会再被扫描，整趟是线性的。
+ */
+function applyEmphasis(text: string, rule: EmphasisRule): string {
+  const { delimiters, canOpen, canClose, wrap } = rule;
+
+  const delimiterAt = (at: number): string | null => {
+    for (const delimiter of delimiters) {
+      if (text.startsWith(delimiter, at)) return delimiter;
+    }
+    return null;
+  };
+
+  const exhausted = new Set<string>();
+  let out = '';
+  let cursor = 0;
+  for (let at = 0; at < text.length; at += 1) {
+    const delimiter = delimiterAt(at);
+    if (!delimiter || exhausted.has(delimiter)) continue;
+
+    const contentAt = at + delimiter.length;
+    // 开标记后必须紧跟非空白（正则里的 `(?=\S)`），否则这个定界符只是字面字符。
+    if (!isNonSpace(text, contentAt)) continue;
+    if (canOpen && !canOpen(text, at)) continue;
+
+    // 正文至少一个字符，且结束前必须是非空白——收标记从 opener 之后第二个字符起找。
+    let closer = -1;
+    for (let end = contentAt + 1; end + delimiter.length <= text.length; end += 1) {
+      if (
+        text.startsWith(delimiter, end) &&
+        isNonSpace(text, end - 1) &&
+        (!canClose || canClose(text, end))
+      ) {
+        closer = end;
+        break;
+      }
+    }
+
+    if (closer === -1) {
+      exhausted.add(delimiter);
+      continue;
+    }
+
+    out += text.slice(cursor, at) + wrap(text.slice(contentAt, closer));
+    cursor = closer + delimiter.length;
+    at = cursor - 1; // 循环末尾的 `at += 1` 正好从收标记之后继续
+  }
+  return out + text.slice(cursor);
+}
 
 /**
  * Emphasis, strikethrough and hard breaks, over text that is already HTML-escaped
@@ -141,21 +281,35 @@ const bareUrl = (url: string) =>
  * escapes are already parked, and re-escaping would show the reader `&lt;code&gt;`.
  */
 function emphasize(escaped: string): string {
-  return (
-    escaped
-      .replace(/~~(?=\S)([\s\S]*?\S)~~/g, '<s>$1</s>')
-      // Longest delimiter first. Left to the `**` and `*` rules in sequence,
-      // `***both***` closes the outer tag before the inner one and emits
-      // overlapping markup that no HTML parser will read back the way it looks.
-      .replace(/(\*\*\*|___)(?=\S)([\s\S]*?\S)\1/g, '<em><strong>$2</strong></em>')
-      .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, '<strong>$2</strong>')
-      .replace(/\*(?=\S)([\s\S]*?\S)\*/g, '<em>$1</em>')
-      // A lone `_` only opens emphasis at a word boundary, so `snake_case_name`
-      // stays a word rather than becoming italics with a stray underscore.
-      .replace(/\b_(?=\S)([\s\S]*?\S)_\b/g, '<em>$1</em>')
-      // Two trailing spaces: GFM's hard break.
-      .replace(/ {2,}\n/g, '<br>')
-  );
+  let text = applyEmphasis(escaped, {
+    delimiters: ['~~'],
+    wrap: (inner) => `<s>${inner}</s>`
+  });
+  // Longest delimiter first. Left to the `**` and `*` rules in sequence,
+  // `***both***` closes the outer tag before the inner one and emits
+  // overlapping markup that no HTML parser will read back the way it looks.
+  text = applyEmphasis(text, {
+    delimiters: ['***', '___'],
+    wrap: (inner) => `<em><strong>${inner}</strong></em>`
+  });
+  text = applyEmphasis(text, {
+    delimiters: ['**', '__'],
+    wrap: (inner) => `<strong>${inner}</strong>`
+  });
+  text = applyEmphasis(text, {
+    delimiters: ['*'],
+    wrap: (inner) => `<em>${inner}</em>`
+  });
+  // A lone `_` only opens emphasis at a word boundary, so `snake_case_name`
+  // stays a word rather than becoming italics with a stray underscore.
+  text = applyEmphasis(text, {
+    delimiters: ['_'],
+    canOpen: (source, at) => at === 0 || !WORD_CHAR.test(source[at - 1]),
+    canClose: (source, at) => at + 1 >= source.length || !WORD_CHAR.test(source[at + 1]),
+    wrap: (inner) => `<em>${inner}</em>`
+  });
+  // Two trailing spaces: GFM's hard break.
+  return text.replace(/ {2,}\n/g, '<br>');
 }
 
 /**
@@ -173,20 +327,22 @@ export function inlineToHTML(source: string): string {
 
   text = text.replace(BACKSLASH_ESCAPE, (_match, char: string) => frozen.add(escapeHTML(char)));
 
-  text = text.replace(IMAGE, (match, alt: string, src: string, title: string | undefined) => {
+  text = replaceNodes(text, true, (alt, src, title, match) => {
     const url = bareUrl(src);
-    if (!url || !isSafeImageUrl(url)) return frozen.add(escapeHTML(match));
+    // 编辑器允许尚未选图的图片节点，序列化出来就是 `![]()`；空 destination
+    // 必须还原成空 src 的图片节点，不能退回成字面文本而丢掉节点。
+    if (!isSafeImageUrl(url)) return frozen.add(escapeHTML(match));
     const attrs = [`src="${escapeHTML(url)}"`];
     if (alt) attrs.push(`alt="${escapeHTML(alt)}"`);
-    if (title) attrs.push(`title="${escapeHTML(title)}"`);
+    if (title) attrs.push(`title="${escapeHTML(unescapeTitle(title))}"`);
     return frozen.add(`<img ${attrs.join(' ')}>`);
   });
 
-  text = text.replace(LINK, (match, label: string, href: string, title: string | undefined) => {
+  text = replaceNodes(text, false, (label, href, title, match) => {
     const url = bareUrl(href);
     if (!url || !isSafeLinkUrl(url)) return frozen.add(escapeHTML(match));
     const attrs = [`href="${escapeHTML(url)}"`];
-    if (title) attrs.push(`title="${escapeHTML(title)}"`);
+    if (title) attrs.push(`title="${escapeHTML(unescapeTitle(title))}"`);
     return frozen.add(`<a ${attrs.join(' ')}>${emphasize(escapeHTML(label))}</a>`);
   });
 
@@ -277,6 +433,18 @@ const indentOf = (spaces: string) => Math.floor(spaces.replace(/\t/g, '    ').le
 const stripIndent = (line: string, width: number) =>
   line.replace(new RegExp(`^[ \\t]{0,${width}}`), '');
 
+/**
+ * 列表项内容的一块，按源码顺序保存。
+ *
+ * 续行/空行段落与嵌套列表在源码里可能交错（`- a\n  1. b\n\n  para`），只有
+ * 记住块的出现顺序，渲染时才能把列表之后的段落放回列表后面，而不是统一把
+ * 嵌套列表追加到末尾。
+ */
+type ListBlock =
+  | { kind: 'lines'; lines: string[] }
+  /** 嵌套列表的第一项在扁平 `items` 数组中的下标。 */
+  | { kind: 'list'; from: number };
+
 interface ListItem {
   level: number;
   ordered: boolean;
@@ -284,7 +452,7 @@ interface ListItem {
   number: number;
   /** 该项内容的完整缩进：祖先缩进 + 标记宽度。 */
   indent: number;
-  lines: string[];
+  blocks: ListBlock[];
 }
 
 /**
@@ -303,6 +471,31 @@ function ownerOf(items: ListItem[], line: string): ListItem {
   return items[items.length - 1];
 }
 
+/** 某一层当前的最近一项，以及它所在 run 的父项（顶层 run 没有父项）。 */
+interface LevelState {
+  item: ListItem;
+  owner: ListItem | undefined;
+}
+
+/**
+ * 当前层 run 的父项。
+ *
+ * 同一层已经有 run 时，新 run 与它同属一个父项，直接取那一层的 owner；这一层
+ * 还没有项时（跳级缩进后第一次落到这一层），最近一个更浅层的项就是父项。
+ *
+ * 只看层级栈、不反向扫 `items`：同层类型交替的长列表如果每次换类型都重扫整段，
+ * 会退化成平方级；这里每项最多只看当前嵌套深度。没有更浅的项（文档直接以
+ * 缩进列表开头）时返回 undefined，交给顶层 drain 按并列列表渲染。
+ */
+function ownerAt(state: Array<LevelState | undefined>, level: number): ListItem | undefined {
+  for (let depth = level; depth >= 0; depth--) {
+    const entry = state[depth];
+    if (!entry) continue;
+    return depth === level ? entry.owner : entry.item;
+  }
+  return undefined;
+}
+
 /** Render one run of same-level items, recursing into anything indented deeper. */
 function renderList(items: ListItem[], from: number): { html: string; next: number } {
   const { level, ordered } = items[from];
@@ -310,14 +503,24 @@ function renderList(items: ListItem[], from: number): { html: string; next: numb
   let index = from;
 
   while (index < items.length && items[index].level === level && items[index].ordered === ordered) {
-    let body = blocksToHTML(items[index].lines, true);
-    index += 1;
-    if (index < items.length && items[index].level > level) {
-      const nested = renderList(items, index);
+    const item = items[index];
+    let body = '';
+    let consumed = index;
+    item.blocks.forEach((block, position) => {
+      if (block.kind === 'lines') {
+        // 只有首块是紧凑的：`<li>` 直接以文本开头，后续段落仍要包 `<p>`。
+        body += blocksToHTML(block.lines, position === 0);
+        return;
+      }
+      const nested = renderList(items, block.from);
+      // 空首段后直接跟子列表时，`<li>` 同样缺一个开头的段落；listItem 的
+      // 内容表达式要求以段落开头，否则 ProseMirror 会把子列表挪出列表项。
+      if (!body) body += '<p></p>';
       body += nested.html;
-      index = nested.next;
-    }
+      consumed = nested.next - 1;
+    });
     parts.push(`<li>${body}</li>`);
+    index = consumed + 1;
   }
 
   const tag = ordered ? 'ol' : 'ul';
@@ -336,13 +539,32 @@ function blocksToHTML(lines: string[], tight = false): string {
   const html: string[] = [];
   let buffer: string[] = [];
   let index = 0;
+  // 紧凑项首行是空的：它可能是序列化器为“空首段 + 后续块”写出的标记行
+  // （如 `-\n  ---`），也可能是手写或粘贴的 `-\n  text`。两者在 Markdown
+  // 层面无法区分（手写通常只想表达一个段落），这里选择优先保住编辑器自身
+  // 的往返——`<p></p><p>text</p>` 序列化后同样是 `-\n  text`。此后内容都按
+  // 第二个块处理，不能再裸写：listItem 要求以段落开头，否则 ProseMirror
+  // 会把块级内容（图片、表格、分隔线）从 `<li>` 里挪出去。
+  const emptyFirstParagraph = tight && isBlank(lines[0]);
 
   const flush = () => {
     const text = buffer.join('\n').trim();
     buffer = [];
     if (!text) return;
     const inner = inlineToHTML(text);
-    html.push(tight && !html.length ? inner : `<p>${inner}</p>`);
+    if (tight && !html.length) {
+      if (emptyFirstParagraph) html.push('<p></p>');
+      html.push(emptyFirstParagraph ? `<p>${inner}</p>` : inner);
+      return;
+    }
+    html.push(`<p>${inner}</p>`);
+  };
+
+  // 列表项内容表达式是 `paragraph block*`：块不能打头，所以紧凑项里的第一个
+  // 块前面要补一个空段落，否则它会被解析到 `<li>` 外面。
+  const pushBlock = (element: string) => {
+    if (tight && !html.length) html.push('<p></p>');
+    html.push(element);
   };
 
   while (index < lines.length) {
@@ -369,7 +591,7 @@ function blocksToHTML(lines: string[], tight = false): string {
       index += 1; // the closing fence, or one past the end for an unterminated block
       const info = fence[2].split(/\s+/)[0];
       const language = info ? ` class="language-${escapeHTML(info)}"` : '';
-      html.push(`<pre><code${language}>${escapeHTML(body.join('\n'))}</code></pre>`);
+      pushBlock(`<pre><code${language}>${escapeHTML(body.join('\n'))}</code></pre>`);
       continue;
     }
 
@@ -381,14 +603,14 @@ function blocksToHTML(lines: string[], tight = false): string {
       // 井号属于标题本身。整行只有井号则是空标题（`# #`）。
       const raw = heading[2];
       const text = /^#+[ \t]*$/.test(raw) ? '' : raw.replace(/[ \t]+#+[ \t]*$/, '').trimEnd();
-      html.push(`<h${level}>${inlineToHTML(text)}</h${level}>`);
+      pushBlock(`<h${level}>${inlineToHTML(text)}</h${level}>`);
       index += 1;
       continue;
     }
 
     if (HR.test(line)) {
       flush();
-      html.push('<hr>');
+      pushBlock('<hr>');
       index += 1;
       continue;
     }
@@ -409,7 +631,7 @@ function blocksToHTML(lines: string[], tight = false): string {
         body.push(lines[index]);
         index += 1;
       }
-      html.push(`<blockquote>${blocksToHTML(body)}</blockquote>`);
+      pushBlock(`<blockquote>${blocksToHTML(body)}</blockquote>`);
       continue;
     }
 
@@ -431,7 +653,7 @@ function blocksToHTML(lines: string[], tight = false): string {
           return `<tr>${filled.map((value) => cell('td', value)).join('')}</tr>`;
         })
         .join('');
-      html.push(`<table><tbody>${head}${body}</tbody></table>`);
+      pushBlock(`<table><tbody>${head}${body}</tbody></table>`);
       continue;
     }
 
@@ -441,7 +663,23 @@ function blocksToHTML(lines: string[], tight = false): string {
     ) {
       flush();
       const items: ListItem[] = [];
+      // 每层当前的最近项及其 run 的父项。建项时同步维护：同层类型切换时能
+      // O(1) 取到父项，不必反向扫描 items。创建更浅的项会截断更深的层——
+      // 那些子树已经结束，之后重新缩进时要按新父项重新计算。
+      const levelStack: Array<LevelState | undefined> = [];
+      // 正在写入的续行目标。空行后的缩进段落可能回到外层项，此时它不等于最后
+      // 一项（非空行惰性续行才无条件归最后一项）。
+      let activeIndent = 0;
+      let activeLines: string[] = [];
+      // 当前开放段落所属的项。空行后的缩进段落可能回到外层项，所以它不一定
+      // 是最后一项——判断“当前层”时要用它，而不是 `items` 的末尾。
+      let activeItem!: ListItem;
+      // 上一项的段落是否已经结束（列表内部吞掉的空行，或空标记项）。段落结束
+      // 后，不以 1 开头的有序标记才能开始一个嵌套列表。
+      let trailingBlank = false;
       while (index < lines.length) {
+        const afterBlank = trailingBlank;
+        trailingBlank = false;
         const bullet = BULLET.exec(lines[index]);
         const ordered = bullet ? null : ORDERED.exec(lines[index]);
         const match = bullet ?? ordered;
@@ -452,24 +690,54 @@ function blocksToHTML(lines: string[], tight = false): string {
           // 段落时才行。不以 1 开头的有序标记做不到——除非空行已经结束了那个
           // 段落；序列化器正是用这种方式写出编号从别处开始的嵌套列表。
           const opensNested = previous !== undefined && level > previous.level;
-          const afterBlank = previous?.lines[previous.lines.length - 1] === '';
           if (!opensNested || afterBlank || canInterruptParagraph(lines[index])) {
             const numberText = ordered?.[2] ?? '1';
-            items.push({
+            const indent = match[1].length + (ordered ? numberText.length + 2 : 2);
+            const contentLines: string[] = [match[3] ?? ''];
+            const item: ListItem = {
               level,
               ordered: !bullet,
               number: Number(numberText),
-              indent: match[1].length + (ordered ? numberText.length + 2 : 2),
-              lines: [match[3] ?? '']
-            });
+              indent,
+              blocks: [{ kind: 'lines', lines: contentLines }]
+            };
+            // 同层换标记类型或这一层首次出现：新 run 必须作为父项的一块挂回去，
+            // 否则 drain 只看到类型变化就会把它当作顶层列表吐出去，`<li>` 里
+            // 就只剩第一种列表；而跳过首个 run 则会让后面的块跨过它，整项丢失。
+            // 只有顶层（level 0）换类型才真的结束列表。
+            // 父项与“是否延续上一个 run”都从层级栈里取，同层类型交替时是 O(1)。
+            const owner = opensNested
+              ? previous
+              : level > 0
+                ? ownerAt(levelStack, level)
+                : undefined;
+            const continuesRun = levelStack[level]?.item.ordered === item.ordered;
+            const from = items.length;
+            items.push(item);
+            if (previous && opensNested) {
+              // 嵌套列表作为父项块序列中的一块，渲染时落在它前面的内容之后。
+              previous.blocks.push({ kind: 'list', from });
+            } else if (level > 0 && owner && !continuesRun) {
+              // 同一父项下的下一个子列表，按源码顺序排在前一个子列表之后。
+              owner.blocks.push({ kind: 'list', from });
+            }
+            levelStack.length = level + 1;
+            levelStack[level] = { item, owner };
+            activeIndent = indent;
+            activeLines = contentLines;
+            activeItem = item;
+            // 空标记项没有正在书写的段落：紧跟其后的缩进标记可以直接开始嵌套
+            // 列表，哪怕它不是以 1 开头的有序标记。
+            trailingBlank = contentLines[0] === '';
             index += 1;
             continue;
           }
         }
         // An indented line under an item is a continuation of it.
+        // 非空行续行是惰性续行：CommonMark 不看缩进，它属于最内层项（当前正在
+        // 写的那一项）。按缩进挂靠会把 `- a\n  - b\n  hello` 的 hello 赶到外层。
         if (!isBlank(lines[index]) && /^\s{2,}/.test(lines[index])) {
-          const item = ownerOf(items, lines[index]);
-          item.lines.push(stripIndent(lines[index], item.indent));
+          activeLines.push(stripIndent(lines[index], activeIndent));
           index += 1;
           continue;
         }
@@ -478,12 +746,56 @@ function blocksToHTML(lines: string[], tight = false): string {
         // end of the list. Breaking here is what let a second paragraph escape
         // its item and become a top-level block, splitting the list around it
         // and growing a blank line either side on the way back out.
-        const next = lines[index + 1] ?? '';
+        // 空行后面可能还跟着空行：代码块正文（PEP8 的顶层函数之间就是两个空行）
+        // 和松散列表都会这么写。只看紧邻一行会把整段误判成列表结束，所以跳过
+        // 连续空行，由第一个非空行的缩进决定它是否仍属于某项的内容。每次循环
+        // 仍只消费一个空行，块边界不会被一次吞掉。
+        let nextAt = index + 1;
+        while (nextAt < lines.length && isBlank(lines[nextAt])) nextAt += 1;
+        const next = lines[nextAt] ?? '';
         if (isBlank(lines[index]) && /^\s{2,}\S/.test(next)) {
           // 空行属于它后面那一行的所有者，而不是最后一个（可能更深的）项。
-          ownerOf(items, next).lines.push('');
+          const owner = ownerOf(items, next);
+          const tail = owner.blocks[owner.blocks.length - 1];
+          let blockLines: string[];
+          if (tail.kind === 'lines') {
+            blockLines = tail.lines;
+          } else {
+            // 嵌套列表之后的段落另起一块，渲染时才会排在子列表后面。
+            blockLines = [];
+            owner.blocks.push({ kind: 'lines', lines: blockLines });
+          }
+          blockLines.push('');
+          activeIndent = owner.indent;
+          activeLines = blockLines;
+          activeItem = owner;
+          trailingBlank = true;
           index += 1;
           continue;
+        }
+        // 空行不结束列表：它只让列表变松散（`- a\n\n- b`）。向前看第一个非空
+        // 行，只有它是与当前列表同层、同类型的标记时才继续；空行后的有序标记
+        // 或退回更外层仍是新列表。`- - -` 是分隔线，不能被当成下一个项。
+        if (isBlank(lines[index])) {
+          let lookahead = index + 1;
+          while (lookahead < lines.length && isBlank(lines[lookahead])) lookahead += 1;
+          const following = lines[lookahead] ?? '';
+          const nextBullet = BULLET.exec(following);
+          const nextMatch = nextBullet ?? (following ? ORDERED.exec(following) : null);
+          // 与当前开放段的项比较：空行前可能刚写过更深的嵌套项，末尾项并不
+          // 代表空行所在的层。同层同类型标记接的是同一个列表，否则就此结束。
+          if (
+            nextMatch &&
+            !HR.test(following) &&
+            indentOf(nextMatch[1]) === activeItem.level &&
+            (nextBullet === null) === activeItem.ordered
+          ) {
+            // 空行只需要一个来结束上一段；连续空行不重复写入。
+            if (activeLines[activeLines.length - 1] !== '') activeLines.push('');
+            trailingBlank = true;
+            index += 1;
+            continue;
+          }
         }
         break;
       }

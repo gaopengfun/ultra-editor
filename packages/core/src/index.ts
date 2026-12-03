@@ -24,6 +24,7 @@ export * from './markdown';
 export { contrastText, hexToHsv, hsvToHex, normalizeHex, type HSV } from './utils/color';
 export { isSafeImageUrl, isSafeLinkUrl } from './utils/url';
 export { isBrowser } from './utils/env';
+export { isImeComposing } from './utils/ime';
 export {
   transformImage,
   rotateImage,

@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import UeIcon from './UeIcon.vue';
 import { clampToViewport } from '../composables/useFloating';
-import type { SlashItem, Translator } from '@ultra-editor/core/lean';
+import { isBrowser, type SlashItem, type Translator } from '@ultra-editor/core/lean';
 
 /**
  * `items` arrives already grouped (see `orderSlashItems` in UltraEditor) and this
@@ -19,11 +19,17 @@ const props = defineProps<{
   items: SlashItem[];
   index: number;
   t: Translator;
+  /**
+   * 滚动或缩放后重新向父级要锚点坐标。面板自己只拿到屏幕点，不知道光标在文档里
+   * 的位置，只有持有 suggestion 的一方能重新量出来；返回 null 表示锚点已经不存在。
+   */
+  position?: () => { x: number; y: number } | null;
 }>();
 
 const emit = defineEmits<{
   (e: 'select', item: SlashItem): void;
   (e: 'hover', index: number): void;
+  (e: 'close'): void;
 }>();
 
 const GROUP_LABEL = {
@@ -41,7 +47,10 @@ const rows = computed(() =>
 );
 
 const element = ref<HTMLElement>();
-const position = ref({ left: props.x, top: props.y });
+const placement = ref({ left: props.x, top: props.y });
+// 锚点先跟随 props；滚动后父级给出的新坐标也落在这里，避免调用方每次重算时
+// 还要经过一次 props 往返才能触发重绘。
+const anchor = ref({ x: props.x, y: props.y });
 
 /**
  * Draw at the caret, then measure and pull back inside the viewport.
@@ -50,22 +59,68 @@ const position = ref({ left: props.x, top: props.y });
  * the list row by row, and the AI group only exists when a provider is wired up.
  */
 async function place() {
-  position.value = { left: props.x, top: props.y };
+  placement.value = { left: anchor.value.x, top: anchor.value.y };
   await nextTick();
   if (!element.value) return;
-  position.value = clampToViewport(
-    { x: props.x, y: props.y },
-    element.value.getBoundingClientRect()
-  );
+  placement.value = clampToViewport(anchor.value, element.value.getBoundingClientRect());
 }
 
 watch(
   () => [props.visible, props.x, props.y, props.items.length],
   () => {
-    if (props.visible) void place();
+    if (!props.visible) return;
+    anchor.value = { x: props.x, y: props.y };
+    void place();
   },
   { immediate: true }
 );
+
+/* 关闭与重新定位 ------------------------------------------------------------- */
+
+// Tiptap 的 Suggestion 只有 renderer 调 `props.mount()` 时才会替我们挂 outside-click；
+// 这个组件从未调用它，面板又是 fixed 定位，页面滚走后会停在旧视口坐标上，所以
+// 外点与滚动/缩放的生命周期只能自己管。
+const onPointerDown = (event: MouseEvent) => {
+  if (element.value?.contains(event.target as Node)) return;
+  emit('close');
+};
+
+const followAnchor = () => {
+  const next = props.position?.();
+  if (!next) {
+    emit('close');
+    return;
+  }
+  anchor.value = next;
+  void place();
+};
+
+function bind() {
+  /* v8 ignore next -- SSR 下 watcher 不会触发，面板也不会可见 */
+  if (!isBrowser()) return;
+  window.addEventListener('mousedown', onPointerDown, true);
+  window.addEventListener('scroll', followAnchor, true);
+  window.addEventListener('resize', followAnchor);
+}
+
+function unbind() {
+  /* v8 ignore next -- SSR 下从未绑定 */
+  if (!isBrowser()) return;
+  window.removeEventListener('mousedown', onPointerDown, true);
+  window.removeEventListener('scroll', followAnchor, true);
+  window.removeEventListener('resize', followAnchor);
+}
+
+watch(
+  () => props.visible,
+  (visible) => {
+    if (visible) bind();
+    else unbind();
+  },
+  { immediate: true }
+);
+
+onBeforeUnmount(unbind);
 </script>
 
 <template>
@@ -74,7 +129,7 @@ watch(
       v-if="visible"
       ref="element"
       class="ue-menu ue-slash"
-      :style="{ left: position.left + 'px', top: position.top + 'px' }"
+      :style="{ left: placement.left + 'px', top: placement.top + 'px' }"
       role="listbox"
     >
       <p v-if="!items.length" class="ue-menu__empty">{{ t('slash.empty') }}</p>

@@ -68,12 +68,15 @@ export const zhCN = {
   'image.flipV': '垂直翻转',
   'image.reset': '重置',
   'image.exportFailed': '图片导出失败，请重试',
+  'image.loadFailed': '图片加载失败，请重试',
+  'image.retry': '重试',
 
   // columns
   'columns.add': '加一栏',
   'columns.remove': '减一栏',
   'columns.delete': '删除整行',
   'columns.pick': '插入 {n} 栏',
+  'columns.nested': '不能嵌套分栏',
 
   // table
   'table.pick': '插入 {rows} × {cols} 表格',
@@ -204,11 +207,14 @@ export const en: Messages = {
   'image.flipV': 'Flip vertically',
   'image.reset': 'Reset',
   'image.exportFailed': 'Failed to export image, please retry',
+  'image.loadFailed': 'Failed to load image, please retry',
+  'image.retry': 'Retry',
 
   'columns.add': 'Add a column',
   'columns.remove': 'Remove a column',
   'columns.delete': 'Delete columns',
   'columns.pick': 'Insert {n} columns',
+  'columns.nested': 'Columns cannot be nested',
 
   'table.pick': 'Insert {rows} × {cols} table',
   'table.rowBefore': 'Insert row above',

@@ -104,6 +104,15 @@ describe('document to markdown', () => {
     expect(toMarkdown('<p><code>`x`</code></p>')).toBe('`` `x` ``');
   });
 
+  it('writes a link title and reads it back', () => {
+    const html = '<p><a href="https://x.com" title="t">a</a></p>';
+    expect(toMarkdown(html)).toBe('[a](https://x.com "t")');
+    expect(markdownToHTML(toMarkdown(html))).toContain('title="t"');
+
+    const backslash = '<p><a href="https://x.com" title="a\\b">a</a></p>';
+    expect(markdownToHTML(toMarkdown(backslash))).toContain('title="a\\b"');
+  });
+
   it('writes a link with no href as its text', () => {
     const editor = editorWith('<p>文字</p>');
     editor.chain().selectAll().setMark('link', { href: null }).run();
@@ -152,6 +161,44 @@ describe('document to markdown', () => {
   it('round-trips an empty list item, bare marker and all', () => {
     expect(roundTrip('-\n- 有字')).toBe('-\n- 有字');
     expect(roundTrip('1. 一\n2.\n3. 三')).toBe('1. 一\n2.\n3. 三');
+  });
+
+  it('keeps a rule after an empty leading paragraph inside the item', () => {
+    // 空首段必须独占标记那一行：跟着块写成 `- ---`，解析器会先把它当成
+    // 分隔线（`- ---` 本身就是合法语法），列表和这个空项一起消失。
+    expect(toMarkdown('<ul><li><p></p><hr><p></p></li></ul>')).toBe('-\n  ---');
+    // listItem 的内容表达式是 `paragraph block*`，块不能打头；解析器补一个
+    // 空段落，ProseMirror 才不会把 `---` 挪到列表外面。
+    expect(markdownToHTML('-\n  ---')).toBe('<ul><li><p></p><hr></li></ul>');
+    expect(roundTrip('-\n  ---')).toBe('-\n  ---');
+  });
+
+  it('keeps an ordered item whose first paragraph is empty', () => {
+    expect(toMarkdown('<ol><li><p></p><hr></li></ol>')).toBe('1.\n   ---');
+    expect(roundTrip('1.\n   ---')).toBe('1.\n   ---');
+  });
+
+  it('keeps a nested list after an empty leading paragraph inside the item', () => {
+    const html = '<ul><li><p></p><ul><li><p>b</p></li></ul></li></ul>';
+    expect(toMarkdown(html)).toBe('-\n  - b');
+    expect(markdownToHTML('-\n  - b')).toBe('<ul><li><p></p><ul><li>b</li></ul></li></ul>');
+    expect(roundTrip('-\n  - b')).toBe('-\n  - b');
+  });
+
+  it('keeps an image after an empty leading paragraph inside the item', () => {
+    expect(toMarkdown('<ul><li><p></p><img src="/a.png"></li></ul>')).toBe('-\n  ![](/a.png)');
+    expect(markdownToHTML('-\n  ![](/a.png)')).toBe(
+      '<ul><li><p></p><p><img src="/a.png"></p></li></ul>'
+    );
+    expect(roundTrip('-\n  ![](/a.png)')).toBe('-\n  ![](/a.png)');
+  });
+
+  it('keeps a table after an empty leading paragraph inside the item', () => {
+    const html =
+      '<ul><li><p></p><table><tbody><tr><th><p>甲</p></th></tr></tbody></table></li></ul>';
+    const markdown = '-\n  | 甲 |\n  | --- |';
+    expect(toMarkdown(html)).toBe(markdown);
+    expect(roundTrip(markdown)).toBe(markdown);
   });
 
   it('round-trips a code block inside a list item without eating its indentation', () => {
@@ -212,6 +259,20 @@ describe('document to markdown', () => {
     expect(roundTrip('## closed ##')).toBe('## closed');
   });
 
+  it('转义标题结尾会被当成结束序列吃掉的井号', () => {
+    // 空白后的井号串是 ATX 结束序列，整行只有井号则被读成空标题——两种情况
+    // 都会静默吞掉作者写的 `#`。转义最后一个井号，前面的反斜杠让两条规则都不再命中。
+    expect(toMarkdown('<h2>C #</h2>')).toBe('## C \\#');
+    expect(toMarkdown('<h2>#</h2>')).toBe('## \\#');
+    expect(toMarkdown('<h2>##</h2>')).toBe('## #\\#');
+    expect(roundTrip('## C \\#')).toBe('## C \\#');
+    expect(roundTrip('## \\#')).toBe('## \\#');
+    expect(roundTrip('## #\\#')).toBe('## #\\#');
+    // 空标题与普通标题的编码不受影响。
+    expect(toMarkdown('<h2></h2>')).toBe('## ##');
+    expect(toMarkdown('<h2>C#</h2>')).toBe('## C#');
+  });
+
   it('lengthens the fence when the code contains one', () => {
     expect(toMarkdown('<pre><code>```</code></pre>')).toBe('````\n```\n````');
   });
@@ -233,6 +294,13 @@ describe('document to markdown', () => {
     expect(toMarkdown('<img src="/a.png" alt="图" title="标题">')).toBe('![图](/a.png "标题")');
   });
 
+  it('escapes a quote in an image title so the image survives', () => {
+    const markdown = toMarkdown('<img src="/a.png" alt="a" title=\'say "hi"\'>');
+    expect(markdown).toBe('![a](/a.png "say \\"hi\\"")');
+    expect(markdownToHTML(markdown)).toContain('<img');
+    expect(markdownToHTML(markdown)).toContain('title="say &quot;hi&quot;"');
+  });
+
   it('writes an image node that has no source yet', () => {
     const editor = editorWith('<p></p>');
     editor.commands.insertContent({ type: 'image' });
@@ -240,6 +308,26 @@ describe('document to markdown', () => {
     editor.destroy();
 
     expect(markdown).toBe('![]()');
+  });
+
+  it('keeps an image with no source through a round trip', () => {
+    const editor = editorWith('<p></p>');
+    editor.commands.insertContent({ type: 'image', attrs: { alt: '占位' } });
+    const markdown = docToMarkdown(editor.state.doc);
+    editor.destroy();
+
+    expect(markdown).toBe('![占位]()');
+    expect(markdownToHTML(markdown)).toContain('<img');
+  });
+
+  it('writes an empty destination explicitly when the image has a title', () => {
+    const editor = editorWith('<p></p>');
+    editor.commands.insertContent({ type: 'image', attrs: { alt: '占位', title: '待选' } });
+    const markdown = docToMarkdown(editor.state.doc);
+    editor.destroy();
+
+    expect(markdown).toBe('![占位](<> "待选")');
+    expect(markdownToHTML(markdown)).toContain('title="待选"');
   });
 
   it('writes a GFM table', () => {

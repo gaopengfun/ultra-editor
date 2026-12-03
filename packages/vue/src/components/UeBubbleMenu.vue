@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { Editor } from '@tiptap/vue-3';
+import { AllSelection, TextSelection, type Selection } from '@tiptap/pm/state';
 import UeIcon from './UeIcon.vue';
 import { clampToViewport } from '../composables/useFloating';
 import type { AITask, MessageKey, Translator } from '@ultra-editor/core/lean';
@@ -62,12 +63,38 @@ function positionFor(start: Coords, end: Coords, size: { width: number; height: 
   return clampToViewport({ x: (start.left + end.left) / 2 - size.width / 2, y: top }, size, GAP);
 }
 
+/**
+ * 能应用文本格式的选区：普通文本选区，以及 Ctrl+A 产生的 AllSelection（它同样
+ * 覆盖一整段可格式化的连续文本）。NodeSelection（点中图片/分割线）和
+ * CellSelection（表格多选）的 `empty` 同样是 false，但加粗/斜体对它们没有意义。
+ */
+function isFormattingSelection(selection: Selection): selection is TextSelection | AllSelection {
+  return selection instanceof TextSelection || selection instanceof AllSelection;
+}
+
 function update() {
   const { editor } = props;
   const { state, view } = editor;
-  const { from, to, empty } = state.selection;
+  const { selection } = state;
 
-  if (empty || !editor.isEditable || !view.hasFocus()) {
+  // 不拦这里，右击图片会同时弹出图片菜单和文本气泡，Ctrl+A 则连气泡都不出现。
+  if (!isFormattingSelection(selection)) {
+    menuOpen.value = false;
+    visible.value = false;
+    return;
+  }
+
+  const { from, to, empty } = selection;
+
+  // 选区塌缩时菜单必须一起关掉。此前这里为 menuOpen 保留可见性，结果菜单还挂着，
+  // 点任务会在光标处执行，而不是用户原先选中的那一段。
+  if (empty) {
+    menuOpen.value = false;
+    visible.value = false;
+    return;
+  }
+
+  if (!editor.isEditable || !view.hasFocus()) {
     // Keep the bubble alive while its own menu has focus.
     if (!menuOpen.value) visible.value = false;
     return;
@@ -115,6 +142,11 @@ watch(menuOpen, (open) => {
 });
 
 function pick(task: AITask) {
+  // `update()` 通常会在选区变化时关掉菜单，但 Vue 摘 DOM 要等下一个 tick，这一帧
+  // 里旧菜单项仍可点击。选区一旦塌缩或变成节点/单元格选区，任务就落不到用户想改的
+  // 文本上，宁可什么都不做。
+  const { selection } = props.editor.state;
+  if (!isFormattingSelection(selection) || selection.empty) return;
   menuOpen.value = false;
   visible.value = false;
   emit('ai', task);

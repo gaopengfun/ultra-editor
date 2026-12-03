@@ -214,4 +214,91 @@ describe('UeSlashMenu', () => {
     expect(document.body.querySelector('.ue-menu__empty')).toBeNull();
     expect(options()).toHaveLength(4);
   });
+
+  // 这个面板由 suggestion 驱动，但 renderer 从不调用 Tiptap 的 `mount()`，也就没有
+  // outside-click 的默认处理。自适应定位又是 `position: fixed`，页面滚走后它仍停在
+  // 旧视口坐标上，用户能在完全无关的位置点到它——所以生命周期得自己接管。
+  it('closes on a mousedown outside the palette', async () => {
+    render();
+
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await nextTick();
+
+    expect(wrapper.emitted('close')).toBeTruthy();
+  });
+
+  it('stays open when the mousedown lands on one of its own options', () => {
+    render();
+
+    options()[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+
+    expect(wrapper.emitted('close')).toBeUndefined();
+  });
+
+  it('re-anchors from the parent’s position function when the page scrolls', async () => {
+    const position = vi.fn(() => ({ x: 100, y: 200 }));
+    render({ position });
+    await nextTick();
+    await nextTick();
+
+    window.dispatchEvent(new Event('scroll'));
+    await nextTick();
+    await nextTick();
+
+    expect(position).toHaveBeenCalled();
+    expect(menu()?.style.left).toBe('100px');
+    expect(menu()?.style.top).toBe('200px');
+  });
+
+  it('re-anchors on resize too', async () => {
+    const position = vi.fn(() => ({ x: 60, y: 70 }));
+    render({ position });
+    await nextTick();
+
+    window.dispatchEvent(new Event('resize'));
+    await nextTick();
+    await nextTick();
+
+    expect(menu()?.style.left).toBe('60px');
+    expect(menu()?.style.top).toBe('70px');
+  });
+
+  it('closes when the caret anchor is gone by the time the page scrolls', async () => {
+    render({ position: () => null });
+    await nextTick();
+
+    window.dispatchEvent(new Event('scroll'));
+    await nextTick();
+
+    expect(wrapper.emitted('close')).toBeTruthy();
+  });
+
+  it('closes on scroll when the parent has no way to re-measure', async () => {
+    render();
+    await nextTick();
+
+    window.dispatchEvent(new Event('scroll'));
+    await nextTick();
+
+    expect(wrapper.emitted('close')).toBeTruthy();
+  });
+
+  it('stops listening for outside clicks once it is hidden', async () => {
+    render();
+    await wrapper.setProps({ visible: false });
+
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await nextTick();
+
+    expect(wrapper.emitted('close')).toBeUndefined();
+  });
+
+  it('stops listening for outside clicks once it is unmounted', () => {
+    render();
+    wrapper.unmount();
+
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+
+    expect(wrapper.emitted('close')).toBeUndefined();
+  });
 });

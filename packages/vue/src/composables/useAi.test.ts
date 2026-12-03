@@ -202,12 +202,25 @@ describe('useAi — writing into the document', () => {
     await step.emit('第一');
     await step.emit('段');
     await step.end();
-    ai.accept();
+    expect(ai.accept()).toBe(true);
 
     expect(html()).toBe('<p>正文</p><p>第一段</p>');
 
     editor.value?.commands.undo();
     expect(html()).toBe(before);
+  });
+
+  it('reports false when accepting an insert has nothing left to write', async () => {
+    const step = stepProvider();
+    const { ai, editor, html } = harness('<p>正文</p>', step.provider);
+
+    ai.start('continue');
+    await step.emit('生成');
+    // 宿主整篇换文档会作废流式区间；这时 accept 已经无字可落。
+    editor.value?.commands.setContent('<p>宿主</p>');
+
+    expect(ai.accept()).toBe(false);
+    expect(html()).toBe('<p>宿主</p>');
   });
 
   it('leaves no trace in the document when the generation is discarded', async () => {
@@ -255,12 +268,57 @@ describe('useAi — writing into the document', () => {
 
     ai.start('continue');
     expect(editor.value?.isEditable).toBe(false);
+    // 宿主 chrome 也读这个只读语义的锁来判断是否还该可点。
+    expect(ai.locked.value).toBe(true);
 
     await step.emit('内容');
     await step.end();
     ai.accept();
 
     expect(editor.value?.isEditable).toBe(true);
+    expect(ai.locked.value).toBe(false);
+  });
+
+  it('never locks for a transform, which only reads the document', async () => {
+    const step = stepProvider();
+    const { ai, select } = harness('<p>第一段落</p>', step.provider);
+
+    select(1, 5);
+    ai.start('improve');
+
+    expect(ai.locked.value).toBe(false);
+
+    await step.end();
+  });
+
+  it('releases the lock when an insert generation is discarded', async () => {
+    const step = stepProvider();
+    const { ai } = harness('<p>正文</p>', step.provider);
+
+    ai.start('continue');
+    expect(ai.locked.value).toBe(true);
+
+    ai.discard();
+
+    expect(ai.locked.value).toBe(false);
+  });
+
+  it('refuses to accept into a document the host has made read-only', async () => {
+    const step = stepProvider();
+    const { ai, editor, editable, html } = harness('<p>正文</p>', step.provider);
+
+    ai.start('continue');
+    await step.emit('生成的内容');
+    await step.end();
+
+    // 宿主在生成期间把编辑器切成只读：接受不能再往文档里落笔。
+    editable.value = false;
+    editor.value?.setEditable(false);
+    const before = html();
+
+    expect(ai.accept()).toBe(false);
+    expect(html()).toBe(before);
+    expect(editor.value?.isEditable).toBe(false);
   });
 
   it('unlocks to what the host wants now, not to what was true when it locked', async () => {
@@ -544,6 +602,16 @@ describe('useAi — transforming a selection', () => {
 
     expect(step.requests[0].text).toBe('');
     await step.end();
+  });
+
+  it('reports false when a transform produced no text', () => {
+    const step = stepProvider();
+    const { ai, select } = harness('<p>第一段落</p>', step.provider);
+
+    select(1, 5);
+    ai.start('improve');
+
+    expect(ai.accept()).toBe(false);
   });
 
   it('replaces only the selected words, without tearing the paragraph in three', async () => {

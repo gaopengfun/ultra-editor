@@ -1,4 +1,4 @@
-import { onScopeDispose, reactive, type Ref } from 'vue';
+import { onScopeDispose, reactive, shallowRef, type Ref } from 'vue';
 import type { Editor } from '@tiptap/vue-3';
 import type { Transaction } from '@tiptap/pm/state';
 import {
@@ -11,7 +11,7 @@ import {
   type Translator
 } from '@ultra-editor/core/lean';
 
-export type AIPhase = 'prompt' | 'running' | 'done' | 'error';
+export type AIPhase = 'idle' | 'prompt' | 'running' | 'done' | 'error';
 /** `insert` streams into the document; `transform` streams into a preview panel. */
 export type AIMode = 'insert' | 'transform';
 
@@ -75,11 +75,19 @@ interface Target {
 
 export interface AIController {
   state: AIPanelState;
+  /**
+   * 文档是否被一次 insert 生成占着（只读语义）。
+   *
+   * insert 会把未决的模型输出直接写进文档，所以宿主 chrome 必须据此收起一切
+   * 会写文档的入口；transform 只把结果流进面板，不锁。
+   */
+  locked: Ref<boolean>;
   start: (task: AITask) => void;
   submit: () => void;
   stop: () => void;
   retry: () => void;
-  accept: (placement?: 'replace' | 'below') => void;
+  /** 返回是否真的落笔；宿主只读时拒绝接受，返回 `false`。 */
+  accept: (placement?: 'replace' | 'below') => boolean;
   discard: () => void;
 }
 
@@ -100,7 +108,7 @@ export function useAi(
 ): AIController {
   const state = reactive<AIPanelState>({
     open: false,
-    phase: 'done',
+    phase: 'idle',
     mode: 'insert',
     task: 'continue',
     instruction: '',
@@ -112,7 +120,8 @@ export function useAi(
   let run: AIRun | null = null;
   let target: Target | null = null;
   let context = '';
-  let locked = false;
+  // 模板要跟着生成状态重渲染，所以锁必须是响应式的；宿主只读，写入口留在本文件。
+  const locked = shallowRef(false);
   let lockedEditor: Editor | null = null;
   let watchedEditor: Editor | null = null;
   let renderFrame: number | null = null;
@@ -228,13 +237,13 @@ export function useAi(
   function lockEditor(on: boolean) {
     const instance = editor.value;
     if (on) {
-      locked = true;
+      locked.value = true;
       lockedEditor = instance!;
       instance!.setEditable(false);
       return;
     }
-    if (!locked) return;
-    locked = false;
+    if (!locked.value) return;
+    locked.value = false;
     // Restore what the host currently wants, not what was true when we locked —
     // `editable` may have been switched to false while the model was writing.
     const targetEditor = lockedEditor!;
@@ -390,47 +399,57 @@ export function useAi(
     lockEditor(false);
     target = null;
     state.open = false;
+    // 回到静止态。prompt 任务被丢弃后若仍停在 prompt，重开同类任务就不是一次
+    // 状态跃迁，依赖 phase 变化去聚焦输入框的逻辑会被整段跳过，按键落回正文。
+    state.phase = 'idle';
     state.text = '';
     state.instruction = '';
   }
 
-  function accept(placement: 'replace' | 'below' = 'replace') {
+  function accept(placement: 'replace' | 'below' = 'replace'): boolean {
+    // 宿主的可编辑意图，而不是 `editor.isEditable`：insert 生成期间编辑器被内部
+    // 锁成只读，但那正是接受要处理的合法状态，不能据此拒绝。
+    if (!isEditable()) return false;
     const instance = editor.value;
-    if (!instance) return;
+    if (!instance) return false;
 
     if (state.mode === 'insert') {
       flushPendingRender(generation);
-      instance.commands.aiStreamAccept();
+      // 先解锁再接受：`aiStreamAccept` 的第二笔事务是一次普通编辑，会经过
+      // `onUpdate` 的锁守卫；锁着接受的话宿主永远收不到最终文档。
       lockEditor(false);
+      const wrote = instance.commands.aiStreamAccept();
       cleanup();
-      return;
+      return wrote;
     }
 
     const text = state.text.trim();
     if (!text || !target) {
       cleanup();
-      return;
+      return false;
     }
     if (!target.valid) {
       watchEdits(false);
       state.phase = 'error';
       state.error = t.value('ai.selectionChanged');
-      return;
+      return false;
     }
 
     // `target` has been ridden through every edit since capture, so these are the
     // live positions of the original selection.
     const { from, to, blockAfter, inline } = target;
 
+    let wrote: boolean;
     if (placement === 'replace') {
       const content = inline ? inlineContent(text) : blockContent(text);
-      instance.chain().focus().insertContentAt({ from, to }, content).run();
+      wrote = instance.chain().focus().insertContentAt({ from, to }, content).run();
     } else {
       // "Below" always means a new block after the one being worked on — never
       // spliced into the middle of the host paragraph.
-      instance.chain().focus().insertContentAt(blockAfter, blockContent(text)).run();
+      wrote = instance.chain().focus().insertContentAt(blockAfter, blockContent(text)).run();
     }
     cleanup();
+    return wrote;
   }
 
   function discard() {
@@ -462,5 +481,5 @@ export function useAi(
     lockEditor(false);
   });
 
-  return { state, start, submit, stop, retry, accept, discard };
+  return { state, locked, start, submit, stop, retry, accept, discard };
 }

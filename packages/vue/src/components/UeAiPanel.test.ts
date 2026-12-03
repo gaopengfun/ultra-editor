@@ -9,6 +9,7 @@ import {
   type LocaleName
 } from '@ultra-editor/core';
 import UeAiPanel from './UeAiPanel.vue';
+import UeDialog from './UeDialog.vue';
 import { useAi, type AIController } from '../composables/useAi';
 
 /**
@@ -151,8 +152,8 @@ async function typeInstruction(value: string) {
   await nextTick();
 }
 
-const escapeOn = (target: EventTarget) =>
-  target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+const escapeOn = (target: EventTarget, init: KeyboardEventInit = {}) =>
+  target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, ...init }));
 
 const settled = () => vi.waitFor(() => expect(controller.state.phase).toBe('done'));
 
@@ -234,6 +235,57 @@ describe('asking for an instruction', () => {
     expect(editor.getText()).toContain('一段散文');
   });
 
+  // 组字时 v-model 还没拿到新值，Enter 只是输入法选词：此时提交会生成一段
+  // 空指令或上一次的内容，并把面板关掉。
+  it('does not submit on Enter while the IME is composing', async () => {
+    setup({ provider: provider(['不应生成']) });
+    controller.start('write');
+    await nextTick();
+
+    await typeInstruction('写一段散文');
+    input()?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true })
+    );
+    await nextTick();
+
+    expect(controller.state.phase).toBe('prompt');
+    expect(panel()).not.toBeNull();
+  });
+
+  it('ignores an Escape that belongs to an IME composition', async () => {
+    setup({ provider: provider(['结果']) });
+    controller.start('write');
+    await nextTick();
+
+    escapeOn(input()!, { isComposing: true });
+    await nextTick();
+
+    expect(panel()).not.toBeNull();
+  });
+
+  // 输入框还在焦点里时上面新开了对话框，这一击应先给对话框；面板抢着丢弃会让
+  // 用户既失去对话框上下文又丢掉要发的指令。
+  it('leaves Escape to a dialog above even when the instruction field has focus', async () => {
+    setup({ provider: provider(['结果']) });
+    controller.start('write');
+    await nextTick();
+
+    const dialog = mount(UeDialog, {
+      props: { modelValue: true, title: '上方对话框' },
+      attachTo: document.body
+    });
+    await nextTick();
+
+    escapeOn(input()!);
+    await nextTick();
+
+    expect(dialog.emitted('update:modelValue')?.at(-1)).toEqual([false]);
+    expect(controller.state.open).toBe(true);
+    expect(panel()).not.toBeNull();
+
+    dialog.unmount();
+  });
+
   it('runs the task from the confirm button too', async () => {
     setup({ provider: provider(['一段散文']) });
     controller.start('write');
@@ -257,7 +309,58 @@ describe('asking for an instruction', () => {
     expect(panel()).toBeNull();
   });
 
-  it('ignores an Escape raised elsewhere while the prompt owns the keyboard', async () => {
+  // 焦点移到「确定」按钮后，按键不再经过输入框；只有面板根节点（tabindex="-1"）
+  // 能把这一击接住，否则 prompt 阶段没有任何关闭路径。
+  it('closes on Escape from the confirm button', async () => {
+    setup({ provider: provider(['结果']) });
+    controller.start('write');
+    await nextTick();
+
+    await typeInstruction('写一段散文');
+    const confirm = button('确定')!;
+    confirm.focus();
+    expect(document.activeElement).toBe(confirm);
+
+    escapeOn(confirm);
+    await nextTick();
+
+    expect(panel()).toBeNull();
+  });
+
+  it('closes on Escape when the panel itself holds focus', async () => {
+    setup({ provider: provider(['结果']) });
+    controller.start('write');
+    await nextTick();
+
+    panel()!.focus();
+    escapeOn(panel()!);
+    await nextTick();
+
+    expect(panel()).toBeNull();
+  });
+
+  // 丢弃 prompt 任务后 phase 仍停在 prompt，重开同类任务时 phase 没有跃迁，
+  // 依赖 phase 变化的聚焦会被跳过，焦点落回正文。
+  it('puts the caret back in the instruction field when a prompt task is reopened', async () => {
+    setup({ provider: provider(['结果']) });
+    controller.start('write');
+    await nextTick();
+    await nextTick();
+    expect(document.activeElement).toBe(input());
+
+    escapeOn(input()!);
+    await nextTick();
+
+    controller.start('write');
+    await nextTick();
+    await nextTick();
+
+    expect(document.activeElement).toBe(input());
+  });
+
+  // prompt 阶段没有关闭按钮/底栏，空指令时「确定」还是禁用的；焦点哪怕已经
+  // 离开面板，Esc 也必须能把它关掉。
+  it('closes a prompt on an Escape raised on the window', async () => {
     setup({ provider: provider(['结果']) });
     controller.start('write');
     await nextTick();
@@ -265,7 +368,22 @@ describe('asking for an instruction', () => {
     escapeOn(window);
     await nextTick();
 
-    expect(panel()).not.toBeNull();
+    expect(panel()).toBeNull();
+  });
+
+  it('closes a prompt after focus has moved back to the document', async () => {
+    setup({ provider: provider(['结果']) });
+    controller.start('write');
+    await nextTick();
+
+    // 用户点了正文（或工具栏）：keydown 的 target 不再是面板，面板根节点收不到。
+    editor.view.dom.focus();
+    expect(document.activeElement).toBe(editor.view.dom);
+
+    escapeOn(editor.view.dom);
+    await nextTick();
+
+    expect(panel()).toBeNull();
   });
 });
 
@@ -518,7 +636,7 @@ describe('failing', () => {
 });
 
 describe('dismissing', () => {
-  it('discards on Escape from any phase but the prompt', async () => {
+  it('discards on Escape while generating', async () => {
     const stream = paced(['一段生成中的文字']);
     setup({ provider: stream.provider });
     const before = editor.getHTML();
@@ -532,6 +650,48 @@ describe('dismissing', () => {
 
     expect(panel()).toBeNull();
     expect(editor.getHTML()).toBe(before);
+  });
+
+  // AI 面板与对话框都监听 window 的 Escape；一次按键若两边都响应，对话框关掉
+  // 的同时生成也会被丢弃，用户既没确认也没拒绝。只有最上层该响应。
+  it('lets a dialog above it take Escape without discarding the generation', async () => {
+    const stream = paced(['一段生成中的文字']);
+    setup({ provider: stream.provider });
+
+    controller.start('continue');
+    await stream.next();
+
+    const dialog = mount(UeDialog, {
+      props: { modelValue: true, title: '上方对话框' },
+      attachTo: document.body
+    });
+    await nextTick();
+
+    escapeOn(window);
+    await nextTick();
+
+    expect(dialog.emitted('update:modelValue')?.at(-1)).toEqual([false]);
+    expect(controller.state.open).toBe(true);
+    expect(panel()).not.toBeNull();
+
+    // 对话框落下去之后，Escape 重新归面板所有。
+    await dialog.setProps({ modelValue: false });
+    dialog.unmount();
+    escapeOn(window);
+    await nextTick();
+
+    expect(panel()).toBeNull();
+  });
+
+  it('ignores an Escape raised mid-composition while the panel owns the keyboard', async () => {
+    setup({ provider: provider(['一段']) });
+    controller.start('continue');
+    await settled();
+
+    escapeOn(window, { isComposing: true });
+    await nextTick();
+
+    expect(panel()).not.toBeNull();
   });
 
   it('stops listening for Escape once it is unmounted', async () => {

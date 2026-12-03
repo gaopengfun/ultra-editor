@@ -69,6 +69,10 @@ const toggleBlock = (name: BlockName) => {
 const insertColumns = ({ cols }: { cols: number }) =>
   props.editor.chain().focus().insertColumns(cols).run();
 
+// 与 slash 条目共用同一能力判定：`insertColumns` 在栏内返回 false，按钮若只按
+// `isActive` 判断，仍会亮着却点不出任何效果。
+const canInsertColumns = () => props.editor.can().insertColumns(2);
+
 const insertTable = ({ rows, cols }: { rows: number; cols: number }) =>
   props.editor.chain().focus().insertTable({ rows, cols, withHeaderRow: true }).run();
 </script>
@@ -157,9 +161,9 @@ const insertTable = ({ rows, cols }: { rows: number; cols: number }) =>
 
       <UeGridPicker
         icon="columns"
-        :title="t('toolbar.columns')"
+        :title="canInsertColumns() ? t('toolbar.columns') : t('columns.nested')"
         :cols="MAX_COLUMNS"
-        :disabled="editor.isActive('column') || editor.isActive('columnBlock')"
+        :disabled="!canInsertColumns()"
         :hint="({ cols }) => t('columns.pick', { n: cols })"
         @pick="insertColumns"
       />

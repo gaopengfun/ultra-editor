@@ -403,6 +403,8 @@
   justify-content: center;
   padding: 20px;
   background: rgb(0 0 0 / 45%);
+  /* 面板滚到底后，滚轮/触摸的剩余惯性不能继续传给背景页面。 */
+  overscroll-behavior: contain;
 }
 
 .ue-dialog__panel {
@@ -446,6 +448,8 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* 正文滚到底后不把剩余滚动传给弹层或页面。 */
+  overscroll-behavior: contain;
   padding: 20px;
   color: var(--ue-text);
 }
@@ -510,6 +514,14 @@
 
 .ue-crop__loading {
   color: var(--ue-text-muted);
+}
+
+.ue-crop__error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: var(--ue-danger);
 }
 
 .ue-crop__canvas {

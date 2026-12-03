@@ -23,17 +23,22 @@ function makeEditor(content: string) {
  * geometry, so a row has to be given one before a drag means anything.
  */
 function layout(row: Element, top: number, height: number) {
-  row.getBoundingClientRect = () =>
-    ({
+  row.getBoundingClientRect = () => {
+    // 拖拽预览通过 decoration 写到行上的内联高度；浏览器会立即按它重排，
+    // jsdom 不会。桩读取内联高度，才能模拟「过期预览撑高后」的真实几何。
+    const inline = parseFloat((row as HTMLElement).style.height);
+    const actual = Number.isFinite(inline) ? inline : height;
+    return {
       top,
-      bottom: top + height,
-      height,
+      bottom: top + actual,
+      height: actual,
       left: 0,
       right: 0,
       width: 0,
       x: 0,
       y: top
-    }) as DOMRect;
+    } as DOMRect;
+  };
 }
 
 function mouse(target: EventTarget, type: string, clientY = 0) {
@@ -78,6 +83,15 @@ describe('ResizableTableRow height attribute', () => {
     editor.commands.setContent(
       '<table><tbody><tr style="height: auto"><td><p>甲</p></td></tr></tbody></table>'
     );
+    expect(editor.getHTML()).not.toContain('height');
+  });
+
+  // parseInt('2em') 是 2：非 px 单位会被当成像素写回文档，行高从 2em 变成 2px。
+  it.each(['2em', '50%', '1.5rem'])('非 px 行高（%s）不被按 px 解析', (height) => {
+    editor.commands.setContent(
+      `<table><tbody><tr style="height: ${height}"><td><p>甲</p></td></tr></tbody></table>`
+    );
+
     expect(editor.getHTML()).not.toContain('height');
   });
 });
@@ -194,15 +208,14 @@ describe('ResizableTableRow drag', () => {
     expect(editor.getHTML()).toBe('<p>表格没了</p>');
   });
 
-  it('commits a drag against the row it grabbed once the mark has been cleared', () => {
+  it('ends the previous drag when a new mousedown starts', () => {
     const [first, second] = rows();
     layout(first, 0, 40);
     layout(second, 40, 60);
 
     // A browser can swallow a mouseup — released outside the window, pressed
-    // again — which leaves the first drag armed while a second one starts. Both
-    // pointer-ups then fire; the first clears the plugin's mark, so the second
-    // finds nothing there and has only the row it grabbed to go on.
+    // again. The first drag must be disarmed by the second mousedown, so only
+    // the row that was actually grabbed last gets the committed height.
     mouse(first, 'mousedown', 40);
     mouse(second, 'mousedown', 100);
     mouse(document, 'mouseup', 150);
@@ -210,6 +223,58 @@ describe('ResizableTableRow drag', () => {
     const [top, bottom] = rows();
     expect(bottom.style.height).toBe('110px');
     expect(top.style.height).toBe('');
+  });
+
+  it('丢失 mouseup 后再次拖拽不会保留旧监听', () => {
+    const [first, second] = rows();
+    layout(first, 0, 40);
+    layout(second, 40, 60);
+
+    // 窗口外松开：第一次拖拽的监听仍挂在 document 上，随后用户回到页面，
+    // 直接在另一行重新按下。旧拖拽如果不先结束，它的监听就再也没有清理入口。
+    mouse(first, 'mousedown', 40);
+    mouse(second, 'mousedown', 100);
+
+    // 拖拽途中切成只读，之后唯一一次 mouseup 到达。
+    editor.setEditable(false);
+    mouse(document, 'mouseup', 150);
+
+    // 残留监听若还在，会以旧拖拽的高度写只读文档。
+    expect(editor.getHTML()).not.toContain('height');
+  });
+
+  it('新拖拽按在行外时立即清掉旧预览', () => {
+    const [first] = rows();
+    layout(first, 0, 40);
+
+    mouse(first, 'mousedown', 40);
+    mouse(document, 'mousemove', 90);
+    expect(first.style.height).toBe('90px');
+    expect(marked().length).toBeGreaterThan(0);
+
+    // 丢失 mouseup 后，下一次按下落在行外的普通区域：旧预览和指示条
+    // 必须当场消失，而不是留到下一次 mousemove 才清。
+    mouse(editor.view.dom.querySelector(':scope > p')!, 'mousedown', 300);
+
+    expect(first.style.height).toBe('');
+    expect(marked()).toHaveLength(0);
+  });
+
+  it('新拖拽按在旧预览边缘时以真实行高为基线', () => {
+    const [first] = rows();
+    layout(first, 0, 40);
+
+    mouse(first, 'mousedown', 40);
+    mouse(document, 'mousemove', 90);
+    // 浏览器里行已被 decoration 撑到 90px，用户按着看到的「新边缘」再按一次。
+    expect(first.style.height).toBe('90px');
+
+    mouse(first, 'mousedown', 90);
+    mouse(document, 'mouseup', 90);
+
+    // 旧预览先清掉，几何回到真实的 40px；90 已不在抓取范围内，不该起
+    // 拖拽，更不该把过期的 90px 当成基线写进文档。
+    expect(editor.getHTML()).not.toContain('height');
   });
 
   it('ignores a mousedown that is nowhere near the row edge', () => {

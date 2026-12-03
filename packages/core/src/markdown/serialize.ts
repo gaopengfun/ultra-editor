@@ -26,6 +26,15 @@ const INLINE_ESCAPE = /([\\`*_[\]~])/g;
 const LEADING_SYMBOL = /^(\s*)([#>+\-|])/;
 const LEADING_NUMBER = /^(\s*)(\d+)([.)])/;
 
+/**
+ * 标题文本里会被 Markdown 当成语法的尾部井号。
+ *
+ * ATX 标题把“空白 + 井号串”读作结束序列，把整行只有井号读作空标题——两种
+ * 写法都会静默吞掉作者写的 `#`。`C#` 这类前面不是空白的井号不属于语法，
+ * 保持原样。
+ */
+const HEADING_TRAILING_HASH = /(^|[ \t])#+$/;
+
 function escapeInline(text: string): string {
   return text.replace(INLINE_ESCAPE, '\\$1');
 }
@@ -70,6 +79,18 @@ function destination(url: string): string {
 }
 
 /**
+ * 链接或图片标题的转义，使解析器读回同一段文本。
+ *
+ * 解析器把引号之间的内容整段当作标题，所以标题自身的引号会提前闭合它，余下
+ * 部分退化成游离文本；结尾的反斜杠同样会吞掉闭合引号。两者都转义才能保住
+ * 整个节点。解析器的反斜杠处理在扫描标题之前就已把 `\\` 换成占位符，所以
+ * 双写的反斜杠最终只还原成一个。
+ */
+function escapeTitle(value: string): string {
+  return value.replace(/([\\"])/g, '\\$1');
+}
+
+/**
  * Wrap text in one mark's delimiters.
  *
  * `code` is terminal: Markdown has no way to bold the inside of a code span, so
@@ -88,7 +109,9 @@ function applyMark(mark: Mark, text: string): string {
       // A link mark without an href is a link to nowhere; `[text]()` would only
       // read back as broken syntax, so the text goes out on its own.
       const href = mark.attrs.href as string | null;
-      return href ? `[${text}](${destination(href)})` : text;
+      if (!href) return text;
+      const title = mark.attrs.title as string | null;
+      return `[${text}](${destination(href)}${title ? ` "${escapeTitle(title)}"` : ''})`;
     }
     default:
       // underline, textStyle (colour), and anything a host added: Markdown has no
@@ -157,7 +180,10 @@ function imageMarkdown(node: ProseMirrorNode): string {
   const src = (node.attrs.src as string | null) ?? '';
   const alt = ((node.attrs.caption ?? node.attrs.alt) as string | null) ?? '';
   const title = node.attrs.title as string | null;
-  return `![${escapeInline(alt)}](${destination(src)}${title ? ` "${title}"` : ''})`;
+  // 空 destination 后紧跟标题时，裸写 `( "t")` 会让解析器的 `\s*` 先吞掉
+  // 空格，标题就变成了裸 URL。`<>` 是空目标的显式写法，解析回空串。
+  const dest = destination(src) || (title ? '<>' : '');
+  return `![${escapeInline(alt)}](${dest}${title ? ` "${escapeTitle(title)}"` : ''})`;
 }
 
 /**
@@ -226,15 +252,27 @@ function serializeTable(node: ProseMirrorNode): string {
  */
 function serializeListItem(item: ProseMirrorNode, depth: number): string {
   let out = '';
+  // 空首段不能直接丢掉：它本该占住标记那一行，丢掉后紧随的块会顶到标记后面，
+  // 写成 `- ---`——这本身就是一条分隔线的合法写法，再读时整个列表连同这个
+  // 空项一起消失。先记下来，等第一个真正有内容的块出现时补一个换行占位。
+  let emptyFirstPending = false;
   item.forEach((child) => {
     const block = serializeBlock(child, depth);
-    if (block === null) return;
+    if (block === null) {
+      if (!out) emptyFirstPending = true;
+      return;
+    }
     const nested = child.type.name === 'bulletList' || child.type.name === 'orderedList';
     // 嵌套列表直接接在父项后面（空行会让该项变成松散项）。例外是以非 1 开头
     // 的有序列表：没有空行时，解析器会把标记当成段落正文，因为非 1 的项
     // 无法打断段落。
     const startsMidway = child.type.name === 'orderedList' && (child.attrs.start as number) !== 1;
-    out = out ? `${out}${nested && !startsMidway ? '\n' : '\n\n'}${block}` : block;
+    if (!out) {
+      // 首段为空时这个换行让 `prefixLines` 把空行写成只有标记的一行。
+      out = emptyFirstPending ? `\n${block}` : block;
+    } else {
+      out = `${out}${nested && !startsMidway ? '\n' : '\n\n'}${block}`;
+    }
   });
   return out;
 }
@@ -292,9 +330,13 @@ function serializeBlock(node: ProseMirrorNode, depth: number): string | null {
       // own and reads back as a paragraph — the words survive but the heading does
       // not. Folding the break into a space keeps both.
       const text = foldBreaks(serializeInline(node));
+      // 只转义井号串的最后一个：它前面的反斜杠让结束序列与空标题两条规则都
+      // 不再命中，`#\#` 里的第一个井号仍是字面量。仅 `#` 的标题同样走这里，
+      // 不会落进下面补井号的空标题分支。
+      const safe = HEADING_TRAILING_HASH.test(text) ? `${text.slice(0, -1)}\\#` : text;
       // 空标题不能只写 `## `：结尾空格会被文档级 trim（或编辑器）丢掉，再读
       // 就成了正文段落。解析器把“只有井号”的行认作空标题，所以补一段井号。
-      return text ? `${hashes} ${text}` : `${hashes} ${hashes}`;
+      return safe ? `${hashes} ${safe}` : `${hashes} ${hashes}`;
     }
 
     case 'codeBlock': {
