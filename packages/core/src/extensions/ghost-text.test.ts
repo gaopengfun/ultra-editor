@@ -301,7 +301,7 @@ describe('GhostText guards', () => {
     editor = makeEditor(provider);
 
     editor.commands.setTextSelection(endOf(editor));
-    // `setEditable` 不产生事务，update 不会被调用；只有请求起步时的复检能拦住它。
+    // 只读切换会经 view.updateState 触发 update，由那里的守卫取消排队中的计时器。
     editor.setEditable(false);
     await settle();
 
@@ -317,11 +317,27 @@ describe('GhostText guards', () => {
     await vi.advanceTimersByTimeAsync(DELAY + GAP);
     expect(ghostSuggestion(editor.state)?.text).toBe('续写');
 
-    // 请求在途时切只读同样不产生事务，只能靠每个分片应用前的复检发现。
+    // 请求在途时切只读，update 里会同步中止请求。
     editor.setEditable(false);
     await settle();
 
     // 只读后不能再应用分片；已显示的灰字也要清掉，否则 Tab 能往只读文档里插字。
+    expect(ghostSuggestion(editor.state)).toBeNull();
+    expect(ghostEl(editor)).toBeNull();
+  });
+
+  it('clears a fully displayed suggestion when the editor turns read-only', async () => {
+    const { provider } = fake(['续写内容']);
+    editor = makeEditor(provider);
+
+    editor.commands.setTextSelection(endOf(editor));
+    await settle();
+    expect(ghostEl(editor)).not.toBeNull();
+
+    // 流已结束，没有后续分片可供复检；清理只能发生在 update 里。
+    editor.setEditable(false);
+
+    // 同步清掉：只读文档里不能留下一条 Tab 仍可插入的建议。
     expect(ghostSuggestion(editor.state)).toBeNull();
     expect(ghostEl(editor)).toBeNull();
   });

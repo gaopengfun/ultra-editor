@@ -208,8 +208,9 @@ export const GhostText = Extension.create<GhostTextOptions>({
           const request = async (editorView: EditorView) => {
             const provider = resolveProvider(options.provider);
             if (!provider || !resolveToggle(options.enabled)) return;
-            // 只读可能在计时器排队之后才切换：`setEditable` 不产生事务，view 的
-            // update 不会被调用，只有这里再读一次才拦得住这次请求。
+            // 只读切换已经由 view 的 update 统一收尾（取消计时器并中止请求）；
+            // 这里再复检一次是防御：请求一旦被排入，也绝不向只读编辑器发出。
+            /* v8 ignore if -- update 已同步取消排队请求，正常不可达 */
             if (!editorView.editable) return;
             if (!shouldSuggest(editorView.state, options.minChars)) return;
 
@@ -238,14 +239,6 @@ export const GhostText = Extension.create<GhostTextOptions>({
                 signal
               )) {
                 if (signal.aborted) return;
-                // 请求在途时切只读同样不产生事务，view 的 update 不会被调用；
-                // 只能在这里复检：中止请求，并把已经显示的分片清掉，否则只读
-                // 文档里会留下一条 Tab 就能插入的建议。
-                if (!editorView.editable) {
-                  cancel();
-                  clearSuggestion(editorView);
-                  return;
-                }
                 text += chunk;
 
                 // The document may have moved on while the model was thinking.
@@ -278,7 +271,7 @@ export const GhostText = Extension.create<GhostTextOptions>({
           const schedule = (editorView: EditorView) => {
             cancel();
             if (!resolveToggle(options.enabled) || !resolveProvider(options.provider)) return;
-            if (!editorView.editable) return;
+            // 只读由 update 顶部的守卫统一拦截，走到这里的编辑器一定可编辑。
             if (!shouldSuggest(editorView.state, options.minChars)) return;
             timer = setTimeout(() => void request(editorView), resolveValue(options.delay));
           };
@@ -287,6 +280,15 @@ export const GhostText = Extension.create<GhostTextOptions>({
             update(editorView, prevState) {
               const current = ghostKey.getState(editorView.state);
               const previous = ghostKey.getState(prevState);
+
+              // `setEditable` 会经 view.updateState 走到这里：只读切换时，排队中的
+              // 计时器、在途请求、已完整显示的建议都要一次收掉，否则只读文档里
+              // 会留下一条 Tab 就能插入的灰字。
+              if (!editorView.editable) {
+                cancel();
+                if (current?.suggestion) clearSuggestion(editorView);
+                return;
+              }
 
               // A suggestion is on screen: nothing to schedule.
               if (current?.suggestion) return;
