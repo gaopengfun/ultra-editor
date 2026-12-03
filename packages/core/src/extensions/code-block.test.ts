@@ -612,31 +612,28 @@ describe('code block copy button', () => {
 
 describe('code block language pack failure', () => {
   /** 模拟语言 chunk 拉不下来：`register` 是 `loadCommonLanguages` 的最后一步。 */
-  const brokenRegistry = () =>
-    ({
-      register: () => {
-        throw new Error('chunk unavailable');
-      },
-      listLanguages: () => [],
-      registered: () => false
-    }) as never;
+  const failLoad = async (lowlight: ReturnType<typeof createLowlight>) => {
+    const register = vi.spyOn(lowlight, 'register').mockImplementationOnce(() => {
+      throw new Error('chunk unavailable');
+    });
+    await expect(loadCommonLanguages(lowlight)).rejects.toThrow('chunk unavailable');
+    register.mockRestore();
+  };
 
-  function makeLeanEditor(lowlight: ReturnType<typeof createLowlight>) {
+  function makeLeanEditor(
+    lowlight: ReturnType<typeof createLowlight>,
+    content = '<pre><code>x</code></pre>'
+  ) {
     const element = document.createElement('div');
     document.body.appendChild(element);
-    return new Editor({
-      element,
-      content: '<pre><code>x</code></pre>',
-      extensions: createLeanUltraKit({ lowlight })
-    });
+    return new Editor({ element, content, extensions: createLeanUltraKit({ lowlight }) });
   }
 
   it('surfaces the failure in the menu and recovers through a retry', async () => {
-    await expect(loadCommonLanguages(brokenRegistry())).rejects.toThrow('chunk unavailable');
-
     const lowlight = createLowlight();
     editor.destroy();
     editor = makeLeanEditor(lowlight);
+    await failLoad(lowlight);
     trigger().click();
 
     // 失败不是「只剩 PlainText」的静默状态：菜单里写明原因，并给出重试入口。
@@ -651,7 +648,8 @@ describe('code block language pack failure', () => {
     expect(pressed.defaultPrevented).toBe(true);
     expect(menu()).not.toBeNull();
 
-    // 第一次重试仍然失败：提示必须回到菜单里，而不是消失。
+    // 第一次重试仍然失败：提示必须回到菜单里，而不是消失；就地重建会把按钮
+    // 换掉，焦点要落回新的重试按钮，而不是掉到 body。
     const register = vi.spyOn(lowlight, 'register').mockImplementationOnce(() => {
       throw new Error('still down');
     });
@@ -659,22 +657,23 @@ describe('code block language pack failure', () => {
     await vi.waitFor(() =>
       expect(menu()!.querySelector('.ue-codeblock__lang-error')).not.toBeNull()
     );
+    expect(document.activeElement).toBe(menu()!.querySelector('.ue-codeblock__lang-retry'));
 
-    // 再试一次成功：语言注册进注册表，打开着的菜单就地长出来。
+    // 再试一次成功：语言注册进注册表，打开着的菜单就地长出来，焦点回到当前语言。
     menu()!.querySelector<HTMLButtonElement>('.ue-codeblock__lang-retry')!.click();
     await vi.waitFor(() => expect(option('Rust')).toBeDefined());
 
     expect(menu()!.querySelector('.ue-codeblock__lang-error')).toBeNull();
     expect(lowlight.listLanguages().length).toBeGreaterThan(30);
+    expect(document.activeElement).toBe(option('PlainText'));
     register.mockRestore();
   });
 
   it('does not repaint an editor torn down before the retry lands', async () => {
-    await expect(loadCommonLanguages(brokenRegistry())).rejects.toThrow('chunk unavailable');
-
     const lowlight = createLowlight();
     editor.destroy();
     editor = makeLeanEditor(lowlight);
+    await failLoad(lowlight);
     trigger().click();
 
     menu()!.querySelector<HTMLButtonElement>('.ue-codeblock__lang-retry')!.click();
@@ -683,5 +682,58 @@ describe('code block language pack failure', () => {
     // 动态 import 晚于销毁落地：语言照旧注册，但不能拿已销毁的 view 重绘。
     await vi.waitFor(() => expect(lowlight.listLanguages().length).toBeGreaterThan(30));
     expect(editor.isDestroyed).toBe(true);
+  });
+
+  it('keeps a failed instance failed after another instance retries', async () => {
+    const first = createLowlight();
+    const second = createLowlight();
+    editor.destroy();
+    // 两个代码块，顺便覆盖同一实例上「复用监听集合」的那条路径。
+    editor = makeLeanEditor(first, '<pre><code>x</code></pre><pre><code>y</code></pre>');
+    // `klingon` 不在 common 目录里：重试成功后焦点只能回落到第一项。
+    const other = makeLeanEditor(second, '<pre><code class="language-klingon">x</code></pre>');
+    try {
+      await failLoad(first);
+      await failLoad(second);
+
+      // 第一台编辑器重试成功，只应影响它自己的注册表。
+      trigger().click();
+      menu()!.querySelector<HTMLButtonElement>('.ue-codeblock__lang-retry')!.click();
+      await vi.waitFor(() => expect(option('Rust')).toBeDefined());
+      trigger().click();
+
+      // 第二台仍停在失败态，注册表也仍为空、提示与重试都还在。
+      const secondTrigger = other.view.dom.querySelector<HTMLButtonElement>('.ue-codeblock__lang')!;
+      secondTrigger.click();
+      expect(second.listLanguages()).toHaveLength(0);
+      expect(menu()!.querySelector('.ue-codeblock__lang-error')).not.toBeNull();
+
+      // 它自己的重试同样可用；成功后焦点落到第一项（它的语言不在目录里）。
+      menu()!.querySelector<HTMLButtonElement>('.ue-codeblock__lang-retry')!.click();
+      await vi.waitFor(() => expect(second.listLanguages().length).toBeGreaterThan(30));
+      expect(menu()!.querySelector('.ue-codeblock__lang-error')).toBeNull();
+      expect(document.activeElement).toBe(options()[0]);
+    } finally {
+      other.destroy();
+    }
+  });
+
+  it('leaves a host-owned registry out of another instance’s failure', async () => {
+    const host = createLowlight();
+    host.register('custom', (() => ({ name: 'custom', contains: [] })) as never);
+    const standard = createLowlight();
+    editor.destroy();
+    editor = makeLeanEditor(host);
+    const other = makeLeanEditor(standard);
+    try {
+      // 另一个（默认）实例失败，不得波及宿主自带的注册表。
+      await failLoad(standard);
+
+      trigger().click();
+      expect(menu()!.querySelector('.ue-codeblock__lang-error')).toBeNull();
+      expect(options().map((item) => item.textContent)).toEqual(['PlainText', 'custom']);
+    } finally {
+      other.destroy();
+    }
   });
 });

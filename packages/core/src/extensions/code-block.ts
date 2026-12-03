@@ -11,6 +11,9 @@ import { ULTRA_EDITOR_OPTIONS_META } from './runtime-options';
 /** Structural type for a lowlight instance, without importing the module for it. */
 type LowlightRegistry = ReturnType<typeof createLowlight>;
 
+/** 包装对象 → 原始注册表的引用，见 `withoutLanguageGuessing`。 */
+const LOWLIGHT_SOURCE = Symbol('ultraEditorLowlightSource');
+
 /**
  * The same highlighter with its language guessing switched off.
  *
@@ -25,11 +28,18 @@ type LowlightRegistry = ReturnType<typeof createLowlight>;
  */
 export function withoutLanguageGuessing(lowlight: LowlightRegistry): LowlightRegistry {
   return Object.create(lowlight, {
+    // 包装对象的身份与原始实例不同，而语言加载状态要按注册表实例归属；
+    // 用它把包装对象映射回真正持有状态的那一个。
+    [LOWLIGHT_SOURCE]: { value: lowlight },
     highlightAuto: {
       value: (value: string) => ({ type: 'root', children: [{ type: 'text', value }] })
     }
   }) as LowlightRegistry;
 }
+
+/** 把包装对象还原成持有语法注册表与加载状态的实例（原始实例原样返回）。 */
+const sourceOf = (lowlight: LowlightRegistry): LowlightRegistry =>
+  (lowlight as unknown as { [LOWLIGHT_SOURCE]?: LowlightRegistry })[LOWLIGHT_SOURCE] ?? lowlight;
 
 export interface UltraCodeBlockOptions extends CodeBlockLowlightOptions {
   locale: LocaleName;
@@ -109,21 +119,27 @@ const labelOf = (id: string) => LANGUAGE_LABELS[id] ?? id;
 const CODE_BLOCK_NAME = 'codeBlock';
 
 /**
- * 默认语言包（lowlight 的 common 集合）的加载状态。
+ * 语言包（lowlight 的 common 集合）的加载状态，按注册表实例归属。
  *
- * 模块级，因为自动加载永远只针对一个「默认」注册表：宿主自带 lowlight 时
- * 从不调用 `loadCommonLanguages`，也就永远不会进入 `failed`。菜单靠它决定
- * 是否提示失败——否则一次 chunk 失败会静默留下一个只剩 PlainText 的目录。
+ * 不用模块级单例：每个默认 `UltraEditor` 都各自 `createLowlight()`，一台编辑器
+ * 重试成功不能把另一台的失败抹掉。宿主自带的注册表从不调用
+ * `loadCommonLanguages`，因此始终停在 `idle`——别的实例失败不会让它出现提示，
+ * 它的重试也不会往宿主的注册表里注册语言。菜单靠这份状态决定是否提示失败，
+ * 否则一次 chunk 失败会静默留下一个只剩 PlainText 的目录。
  */
 type LanguagePackStatus = 'idle' | 'loading' | 'ready' | 'failed';
 
-let packStatus: LanguagePackStatus = 'idle';
+const packStates = new WeakMap<object, LanguagePackStatus>();
 /** 菜单开着时状态变化要就地重画，而不是等作者关掉再打开。 */
-const packListeners = new Set<() => void>();
+const packListeners = new WeakMap<object, Set<() => void>>();
 
-function setPackStatus(next: LanguagePackStatus) {
-  packStatus = next;
-  packListeners.forEach((listener) => listener());
+const statusOf = (lowlight: LowlightRegistry): LanguagePackStatus =>
+  packStates.get(sourceOf(lowlight)) ?? 'idle';
+
+function setPackStatus(lowlight: LowlightRegistry, next: LanguagePackStatus) {
+  const source = sourceOf(lowlight);
+  packStates.set(source, next);
+  packListeners.get(source)?.forEach((listener) => listener());
 }
 
 /**
@@ -171,13 +187,13 @@ export function refreshCodeHighlighting(editor: Editor): boolean {
  * screen when the grammars landed.
  */
 export async function loadCommonLanguages(lowlight: LowlightRegistry): Promise<void> {
-  setPackStatus('loading');
+  setPackStatus(lowlight, 'loading');
   try {
     const { default: common } = await import('./common-languages');
     lowlight.register(common);
-    setPackStatus('ready');
+    setPackStatus(lowlight, 'ready');
   } catch (error) {
-    setPackStatus('failed');
+    setPackStatus(lowlight, 'failed');
     // 调用方决定怎么处理（挂载时吞掉、菜单里给出重试）；这里不替它做决定。
     throw error;
   }
@@ -380,14 +396,27 @@ export const UltraCodeBlock = CodeBlockLowlight.extend<UltraCodeBlockOptions>({
       const buildOptions = () => {
         const ids = listLanguages();
         // 失败态也进签名：重试成功或再次失败后，开着的菜单要跟着重画。
-        const signature = `${ids.join(',')}|${packStatus}`;
+        const status = statusOf(lowlight);
+        const signature = `${ids.join(',')}|${status}`;
         if (signature === built && options.length) return;
         built = signature;
         options.length = 0;
         list.replaceChildren();
         addOption(null, t()('codeBlock.plain'));
         ids.forEach((id) => addOption(id, labelOf(id)));
-        if (packStatus === 'failed') list.appendChild(buildLanguageError());
+        if (status === 'failed') list.appendChild(buildLanguageError());
+      };
+
+      /**
+       * 就地重建会把当前获得焦点的按钮从文档里摘掉，焦点随之掉回 body；把焦点
+       * 放回菜单里：失败态指向重试按钮，否则指向块当前的语言项。
+       */
+      const focusCurrent = () => {
+        const target =
+          statusOf(lowlight) === 'failed'
+            ? list.querySelector<HTMLButtonElement>('.ue-codeblock__lang-retry')!
+            : (options.find((option) => option.id === language)?.item ?? options[0]!.item);
+        target.focus();
       };
 
       const syncOptions = () => {
@@ -468,14 +497,20 @@ export const UltraCodeBlock = CodeBlockLowlight.extend<UltraCodeBlockOptions>({
       }
 
       // 加载状态可能在菜单打开期间翻转（作者在 chunk 还在飞的时候打开了它，
-      // 或者另一处重试失败/成功）：就地重画，别让提示等到下次打开才出现。
+      // 或者重试失败/成功）：就地重画，别让提示等到下次打开才出现。
       const onPackStatus = () => {
         if (!open) return;
         buildOptions();
         syncOptions();
         place();
+        focusCurrent();
       };
-      packListeners.add(onPackStatus);
+      // 状态按注册表实例归属；监听也要挂在同一个实例上，别的实例的变化与
+      // 本菜单无关。
+      const packKey = sourceOf(lowlight);
+      const packListenerSet = packListeners.get(packKey) ?? new Set<() => void>();
+      packListenerSet.add(onPackStatus);
+      packListeners.set(packKey, packListenerSet);
 
       // Roving focus, so the list is operable without a mouse.
       list.addEventListener('keydown', (event) => {
@@ -579,6 +614,8 @@ export const UltraCodeBlock = CodeBlockLowlight.extend<UltraCodeBlockOptions>({
           buildOptions();
           syncOptions();
           place();
+          // 重建换掉了菜单里的按钮，焦点会掉回 body；重试成功的重绘也走这里。
+          focusCurrent();
         }
         syncLanguage(language);
         renderCopy(copy.classList.contains('is-copied'));
@@ -609,7 +646,7 @@ export const UltraCodeBlock = CodeBlockLowlight.extend<UltraCodeBlockOptions>({
         destroy: () => {
           closeList();
           clearTimeout(copiedTimer);
-          packListeners.delete(onPackStatus);
+          packListeners.get(packKey)?.delete(onPackStatus);
           editor.off('update', syncEditable);
           editor.off('transaction', syncRuntimeOptions);
         }
