@@ -75,6 +75,20 @@ watch(
   { immediate: true }
 );
 
+// 键盘在矮列表里走时，高亮会被推出可见区；回车执行的是当前高亮那一项，用户
+// 却看不见它。`block: 'nearest'` 只滚到刚好露出，不会把列表顶部一路甩走。
+// post 刷新：等本轮渲染把新的 is-highlighted 落到 DOM 上再量位置。
+watch(
+  () => [props.visible, props.index, props.items] as const,
+  ([visible, index]) => {
+    if (!visible) return;
+    const option = element.value?.querySelectorAll<HTMLElement>('[role=option]')[index];
+    // jsdom 等没有布局的环境不实现 scrollIntoView；浏览器里它一定在。
+    option?.scrollIntoView?.({ block: 'nearest' });
+  },
+  { immediate: true, flush: 'post' }
+);
+
 /* 关闭与重新定位 ------------------------------------------------------------- */
 
 // Tiptap 的 Suggestion 只有 renderer 调 `props.mount()` 时才会替我们挂 outside-click；

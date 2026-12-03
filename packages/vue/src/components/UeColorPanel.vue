@@ -160,6 +160,12 @@ function onAreaKey(event: KeyboardEvent) {
 }
 
 function onHueKey(event: KeyboardEvent) {
+  // 上下键在色相轨上没有含义，但默认行为是滚动页面——页面一滚，
+  // useFloating 的 closeOnScroll 就会把这个面板关掉。左右键照旧推进色相。
+  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    event.preventDefault();
+    return;
+  }
   const step = event.shiftKey ? 30 : 2;
   const delta = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0;
   if (!delta) return;
@@ -188,11 +194,20 @@ function apply() {
 watch(
   () => props.visible,
   (open) => {
-    if (!open) return;
-    // Reopen compact. The palette answers most picks, and a panel that remembered
-    // being expanded would cover the document for everyone who never wanted it.
-    custom.value = false;
-    void nextTick(() => element.value?.querySelector<HTMLElement>('.ue-swatch')?.focus());
+    if (open) {
+      // Reopen compact. The palette answers most picks, and a panel that remembered
+      // being expanded would cover the document for everyone who never wanted it.
+      custom.value = false;
+      void nextTick(() => element.value?.querySelector<HTMLElement>('.ue-swatch')?.focus());
+      return;
+    }
+    // 面板随 v-if 卸载，里面拿过焦点的元素跟着消失，焦点会掉到 body。只有焦点
+    // 仍在面板里时才还给 trigger；用户已经点到别处（外点关闭）就让它留在那里，
+    // 否则每关一次面板都把焦点抢回来。预刷新 watcher 早于 DOM 卸载执行，
+    // element 此时必然还在。
+    /* v8 ignore next -- visible 由 false 变 true 才挂载，变 false 时 ref 一定存在 */
+    if (!element.value?.contains(document.activeElement)) return;
+    props.trigger?.focus();
   }
 );
 </script>
