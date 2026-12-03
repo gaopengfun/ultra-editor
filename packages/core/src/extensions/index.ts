@@ -33,6 +33,7 @@ export { GhostText, ghostSuggestion, type GhostTextOptions } from './ghost-text'
 export {
   SlashCommand,
   DEFAULT_SLASH_ITEMS,
+  dismissSlash,
   slashCommandKey,
   type SlashCommandOptions,
   type SlashContext,

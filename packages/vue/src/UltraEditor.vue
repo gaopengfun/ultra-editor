@@ -19,6 +19,7 @@ import {
   createTranslator,
   createLeanUltraKit,
   DEFAULT_SLASH_ITEMS,
+  dismissSlash,
   docToMarkdown,
   isAIStreamTransaction,
   isSafeLinkUrl,
@@ -910,6 +911,19 @@ function onSlashSelect(item: SlashItem) {
   slash.visible = false;
 }
 
+/**
+ * 面板自己关掉（外点、滚动丢失锚点）时，插件不会自动退出：它还在 active，
+ * 装饰节点与键盘处理也还在。这里补一次退出，下一次 `/` 才能正常重新打开；
+ * Escape 不用走这条路——插件自己会 dispatchExit。
+ */
+function onSlashClose() {
+  slash.visible = false;
+  const instance = editor.value;
+  /* v8 ignore next -- 关闭事件只会在编辑器挂载后产生 */
+  if (!instance) return;
+  dismissSlash(instance);
+}
+
 /* Public API ----------------------------------------------------------------- */
 
 defineExpose({
@@ -1045,7 +1059,7 @@ defineExpose({
       :position="slashPosition"
       @select="onSlashSelect"
       @hover="slash.index = $event"
-      @close="slash.visible = false"
+      @close="onSlashClose"
     />
 
     <UeBubbleMenu

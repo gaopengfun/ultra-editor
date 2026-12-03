@@ -5,6 +5,7 @@ import type { Editor } from '@tiptap/vue-3';
 import { createLowlight } from '@ultra-editor/core/lean';
 import {
   DEFAULT_SLASH_ITEMS,
+  slashCommandKey,
   type AIProvider,
   type AITask,
   type UploadError
@@ -2060,6 +2061,46 @@ describe('the slash palette', () => {
     await nextTick();
 
     expect(slashMenu()).toBeNull();
+  });
+
+  // 只把 visible 置 false，插件仍是 active，装饰节点和退出状态都没人清；下一次
+  // 打开前必须先真的 exit。
+  it('leaves the suggestion when the author clicks away', async () => {
+    await openPalette();
+
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await settle();
+
+    expect(slashMenu()).toBeNull();
+    expect(slashCommandKey.getState(editor.state).active).toBe(false);
+    // 关闭面板不删除作者已经输入的 `/`。
+    expect(editor.getText()).toBe('/');
+  });
+
+  it('opens again after being dismissed by a click outside', async () => {
+    await openPalette();
+
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await settle();
+    expect(slashMenu()).toBeNull();
+
+    // 斜杠前要有空白：紧跟在 `/` 后的第二个 `/` 是字面字符。
+    editor.commands.insertContent(' /');
+    await settle();
+
+    expect(slashMenu()).not.toBeNull();
+  });
+
+  it('leaves the suggestion when the caret anchor is lost on scroll', async () => {
+    await openPalette();
+
+    // 装饰节点已经消失：面板量不到光标的新位置，只能关闭——关闭同样要退出建议。
+    vi.spyOn(editor.view.dom, 'querySelector').mockReturnValue(null);
+    window.dispatchEvent(new Event('scroll'));
+    await settle();
+
+    expect(slashMenu()).toBeNull();
+    expect(slashCommandKey.getState(editor.state).active).toBe(false);
   });
 
   it('stays out of the way entirely when the host disables it', async () => {
