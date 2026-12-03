@@ -393,10 +393,19 @@ function endsLazyQuote(line: string): boolean {
   );
 }
 
+/**
+ * 这一行能否打断正在书写的段落。
+ *
+ * CommonMark 要求打断段落的列表首项非空：`foo\n-` 里的 `-` 只是正文的下一行，
+ * 不是列表。BULLET/ORDERED 为了读回序列化器写出的空列表项而放宽成可匹配裸
+ * 标记，所以这里必须单独判断标记后是否还有内容，否则段落末尾的 `-`、`*`、`1.`
+ * 会被凭空拆成空列表。有序标记仍要求序号为 1。
+ */
 function canInterruptParagraph(line: string): boolean {
-  if (BULLET.test(line)) return true;
+  const bullet = BULLET.exec(line);
+  if (bullet) return Boolean(bullet[3]);
   const ordered = ORDERED.exec(line);
-  return ordered !== null && ordered[2] === '1';
+  return ordered !== null && ordered[2] === '1' && Boolean(ordered[3]);
 }
 
 /** Split a pipe-table row, honouring `\|` inside a cell. */

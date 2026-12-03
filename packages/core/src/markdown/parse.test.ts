@@ -257,6 +257,16 @@ describe('block markdown', () => {
     expect(markdownToHTML('> a\n2. b')).toBe('<blockquote><p>a\n2. b</p></blockquote>');
   });
 
+  it('bare markers cannot interrupt a paragraph', () => {
+    // CommonMark 要求打断段落的列表首项非空，否则空标记会被当成正文吃掉，
+    // 一段普通文字后面多出一个 `-` 或 `1.` 就会凭空拆出列表。
+    expect(markdownToHTML('正文\n-')).toBe('<p>正文\n-</p>');
+    expect(markdownToHTML('正文\n*')).toBe('<p>正文\n*</p>');
+    expect(markdownToHTML('正文\n1.')).toBe('<p>正文\n1.</p>');
+    // 引用里的惰性续行同理：空标记不结束引用。
+    expect(markdownToHTML('> a\n*')).toBe('<blockquote><p>a\n*</p></blockquote>');
+  });
+
   it('keeps a numbered line that cannot interrupt as part of the sentence', () => {
     // CommonMark only lets an ordered list interrupt a paragraph when it starts at
     // 1. Without that rule a wrapped line beginning with a number loses the number
@@ -556,6 +566,8 @@ describe('block markdown', () => {
   });
 
   it('reads a bare list marker as an empty item', () => {
+    // 块起始处没有段落可打断，空标记仍然是一个合法的空列表项。
+    expect(markdownToHTML('-')).toBe('<ul><li></li></ul>');
     expect(markdownToHTML('-\n- 有字')).toBe('<ul><li></li><li>有字</li></ul>');
     expect(markdownToHTML('1. 一\n2.\n3. 三')).toBe('<ol><li>一</li><li></li><li>三</li></ol>');
   });
