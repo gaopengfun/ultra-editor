@@ -33,6 +33,15 @@ const emit = defineEmits<{
 
 type Box = { left: number; top: number; width: number; height: number };
 
+/**
+ * 夹在 `[min, max]` 之间，且 `max < min` 时以 `min` 为准。
+ *
+ * 源图可能比最小裁剪边还小，此时「右边 - 最小宽度」是负数；普通 clamp 会
+ * 把左下角推到图外，导出时 drawImage 的源矩形越过图片边界，留下透明像素。
+ */
+const clamp = (value: number, min: number, max: number) =>
+  Math.min(Math.max(value, min), Math.max(min, max));
+
 const objectUrl = ref('');
 const natural = ref({ width: 0, height: 0 });
 const crop = ref<Box>({ left: 0, top: 0, width: 0, height: 0 });
@@ -197,6 +206,8 @@ function toImageDelta(screenX: number, screenY: number): [number, number] {
 
 /** Drag handles: `move` shifts the box, the corners resize it. */
 function startDrag(event: MouseEvent, handle: 'move' | 'nw' | 'ne' | 'sw' | 'se') {
+  // 右键弹出菜单、中键滚动都不是拖拽；放行给浏览器，别改裁剪框。
+  if (event.button !== 0) return;
   event.preventDefault();
   const start = { x: event.clientX, y: event.clientY };
   const origin = { ...crop.value };
@@ -210,24 +221,28 @@ function startDrag(event: MouseEvent, handle: 'move' | 'nw' | 'ne' | 'sw' | 'se'
       (move.clientY - start.y) / ratio
     );
     const next = { ...origin };
+    // 源图比最小边还小时，「最小宽度」只能是整张图；否则右/下边界会倒挂，
+    // 左侧手柄会把 left 推成负数。
+    const minWidth = Math.min(MIN, bounds.width);
+    const minHeight = Math.min(MIN, bounds.height);
 
     if (handle === 'move') {
-      next.left = Math.min(Math.max(0, origin.left + dx), bounds.width - origin.width);
-      next.top = Math.min(Math.max(0, origin.top + dy), bounds.height - origin.height);
+      next.left = clamp(origin.left + dx, 0, bounds.width - origin.width);
+      next.top = clamp(origin.top + dy, 0, bounds.height - origin.height);
     } else {
       if (handle === 'nw' || handle === 'sw') {
-        const left = Math.min(Math.max(0, origin.left + dx), origin.left + origin.width - MIN);
-        next.width = origin.width + (origin.left - left);
-        next.left = left;
+        const right = origin.left + origin.width;
+        next.left = clamp(origin.left + dx, 0, right - minWidth);
+        next.width = right - next.left;
       } else {
-        next.width = Math.min(Math.max(MIN, origin.width + dx), bounds.width - origin.left);
+        next.width = clamp(origin.width + dx, minWidth, bounds.width - origin.left);
       }
       if (handle === 'nw' || handle === 'ne') {
-        const top = Math.min(Math.max(0, origin.top + dy), origin.top + origin.height - MIN);
-        next.height = origin.height + (origin.top - top);
-        next.top = top;
+        const bottom = origin.top + origin.height;
+        next.top = clamp(origin.top + dy, 0, bottom - minHeight);
+        next.height = bottom - next.top;
       } else {
-        next.height = Math.min(Math.max(MIN, origin.height + dy), bounds.height - origin.top);
+        next.height = clamp(origin.height + dy, minHeight, bounds.height - origin.top);
       }
     }
     crop.value = next;
@@ -248,15 +263,16 @@ async function confirm() {
   if (exporting.value || !natural.value.width) return;
   exporting.value = true;
   try {
+    // 拖拽已经夹在源图内，但四舍五入仍可能把右/下边推出 1px；源矩形越界会在
+    // 导出画布上留下透明边，这里按 natural 尺寸再收一次。
+    const left = clamp(Math.round(crop.value.left), 0, natural.value.width - 1);
+    const top = clamp(Math.round(crop.value.top), 0, natural.value.height - 1);
+    const width = Math.min(Math.round(crop.value.width), natural.value.width - left);
+    const height = Math.min(Math.round(crop.value.height), natural.value.height - top);
     const blob = await transformImage(
       objectUrl.value || props.src,
       {
-        crop: {
-          left: Math.round(crop.value.left),
-          top: Math.round(crop.value.top),
-          width: Math.round(crop.value.width),
-          height: Math.round(crop.value.height)
-        },
+        crop: { left, top, width, height },
         rotate: rotate.value,
         flipH: flipH.value,
         flipV: flipV.value

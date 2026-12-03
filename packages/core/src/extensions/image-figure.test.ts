@@ -236,6 +236,24 @@ describe('ImageFigure resize node view', () => {
     expect(image(editor)?.getAttribute('src')).toBe('/a.png');
   });
 
+  it('refreshes alt and title on the live image when the node changes', () => {
+    const editor = makeEditor('<img src="/a.png" alt="旧" title="旧标题">');
+
+    editor
+      .chain()
+      .setNodeSelection(0)
+      .updateAttributes('image', { alt: '新', title: '新标题' })
+      .run();
+
+    expect(image(editor)?.getAttribute('alt')).toBe('新');
+    expect(image(editor)?.getAttribute('title')).toBe('新标题');
+
+    editor.chain().setNodeSelection(0).updateAttributes('image', { alt: null, title: null }).run();
+
+    expect(image(editor)?.hasAttribute('alt')).toBe(false);
+    expect(image(editor)?.hasAttribute('title')).toBe(false);
+  });
+
   it('keeps the editing chrome out of the serialised HTML', () => {
     const editor = makeEditor(
       '<figure class="ue-figure" data-align="center"><img src="/a.png"><figcaption>说明</figcaption></figure>'

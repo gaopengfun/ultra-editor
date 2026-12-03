@@ -194,9 +194,24 @@ export const GhostText = Extension.create<GhostTextOptions>({
             controller = undefined;
           };
 
+          const clearSuggestion = (editorView: EditorView) => {
+            // destroy 会先经 cancel() 清掉 controller，所以能走到这里的请求都
+            // 还活着；这个判断只是挡住已销毁 view 的最后一道防线。
+            /* v8 ignore if -- destroy 已把 controller 置空，正常不可达 */
+            if (!editorView.isDestroyed) {
+              editorView.dispatch(
+                editorView.state.tr.setMeta(ghostKey, { clear: true } satisfies GhostMeta)
+              );
+            }
+          };
+
           const request = async (editorView: EditorView) => {
             const provider = resolveProvider(options.provider);
             if (!provider || !resolveToggle(options.enabled)) return;
+            // 只读切换已经由 view 的 update 统一收尾（取消计时器并中止请求）；
+            // 这里再复检一次是防御：请求一旦被排入，也绝不向只读编辑器发出。
+            /* v8 ignore if -- update 已同步取消排队请求，正常不可达 */
+            if (!editorView.editable) return;
             if (!shouldSuggest(editorView.state, options.minChars)) return;
 
             const pos = editorView.state.selection.from;
@@ -208,8 +223,9 @@ export const GhostText = Extension.create<GhostTextOptions>({
             );
             if (!context.trim()) return;
 
-            controller = new AbortController();
-            const signal = controller.signal;
+            const requestController = new AbortController();
+            controller = requestController;
+            const signal = requestController.signal;
             let text = '';
 
             try {
@@ -240,15 +256,14 @@ export const GhostText = Extension.create<GhostTextOptions>({
                 );
               }
             } catch (error) {
-              if (!isAbortError(error)) {
+              // 旧请求被新请求取代后，它的迟到失败不再属于当前请求：既不能
+              // 中止当前请求，也不能清掉新请求已经显示的建议。只有仍持有
+              // controller 的请求才处理自己的失败。
+              if (!isAbortError(error) && controller === requestController) {
                 // 失败的建议不能留在屏幕上：已经流出的半截文本必须清掉，
                 // 否则 Tab 会把不完整的内容插进正文。
                 cancel();
-                if (!editorView.isDestroyed) {
-                  editorView.dispatch(
-                    editorView.state.tr.setMeta(ghostKey, { clear: true } satisfies GhostMeta)
-                  );
-                }
+                clearSuggestion(editorView);
               }
             }
           };
@@ -256,7 +271,7 @@ export const GhostText = Extension.create<GhostTextOptions>({
           const schedule = (editorView: EditorView) => {
             cancel();
             if (!resolveToggle(options.enabled) || !resolveProvider(options.provider)) return;
-            if (!editorView.editable) return;
+            // 只读由 update 顶部的守卫统一拦截，走到这里的编辑器一定可编辑。
             if (!shouldSuggest(editorView.state, options.minChars)) return;
             timer = setTimeout(() => void request(editorView), resolveValue(options.delay));
           };
@@ -265,6 +280,15 @@ export const GhostText = Extension.create<GhostTextOptions>({
             update(editorView, prevState) {
               const current = ghostKey.getState(editorView.state);
               const previous = ghostKey.getState(prevState);
+
+              // `setEditable` 会经 view.updateState 走到这里：只读切换时，排队中的
+              // 计时器、在途请求、已完整显示的建议都要一次收掉，否则只读文档里
+              // 会留下一条 Tab 就能插入的灰字。
+              if (!editorView.editable) {
+                cancel();
+                if (current?.suggestion) clearSuggestion(editorView);
+                return;
+              }
 
               // A suggestion is on screen: nothing to schedule.
               if (current?.suggestion) return;

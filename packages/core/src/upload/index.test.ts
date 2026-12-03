@@ -45,6 +45,10 @@ describe('resolveUploadOptions', () => {
     });
   });
 
+  it('reads a dynamic maxSize getter', () => {
+    expect(resolveUploadOptions({ maxSize: () => 256 }).maxSize).toBe(256);
+  });
+
   it('reads dynamic concurrency and clamps it to a positive integer', () => {
     expect(resolveUploadOptions({ concurrency: () => 2.9 }).concurrency).toBe(2);
     expect(resolveUploadOptions({ concurrency: 0 }).concurrency).toBe(1);

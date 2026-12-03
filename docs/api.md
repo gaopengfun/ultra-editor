@@ -49,7 +49,7 @@ Markdown 源码模式之前，待发的值都会立刻冲刷出去，不会丢�
 interface UltraEditorAIProps {
   provider?: AIProvider | null; // 不传则所有 AI 界面隐藏
   tasks?: AITask[]; // 气泡菜单里提供哪些动作，默认全部
-  slash?: boolean; // `/` 命令面板，默认 true（有 provider 时）
+  slash?: boolean; // `/` 命令面板，默认 true；无 provider 时 AI 组隐藏，普通块命令仍可用
   slashItems?: SlashItem[]; // 自定义命令列表
   ghostText?: boolean; // 幽灵补全，默认 false
   ghostDelay?: number; // 停止输入多久后请求补全，默认 800ms
@@ -117,12 +117,28 @@ const editor = new Editor({
 | 选项                                  | 说明                                                    |
 | ------------------------------------- | ------------------------------------------------------- |
 | `placeholder` / `locale` / `messages` | 同组件 props                                            |
-| `upload`                              | `{ upload?, fetchImage?, maxSize?, concurrency?, accept? }` |
+| `upload`                              | `{ upload?, fetchImage?, maxSize?, concurrency?, accept? }`（`fetchImage` 仅为兼容保留，core kit 不读取；旋转 / 裁切由 Vue 组件使用） |
 | `onUploadError`                       | 上传失败回调                                            |
 | `lowlight`                            | 自定义 lowlight 实例，用于选择代码高亮语言              |
 | `markdownPaste`                       | 粘贴 Markdown 自动转换，默认开；可传 getter 运行时切换  |
 | `ai`                                  | `{ provider, slash, ghostText }`                        |
 | `features`                            | `{ image, columns, table, codeBlock, color, markdown }`，默认全开 |
+
+#### 别以 `editable: false` 构造，再切成可编辑
+
+上游 `@tiptap/extension-table` 只在创建视图时求值一次
+`resizable && editor.isEditable`（`addProseMirrorPlugins`），据此决定是否注册
+`columnResizing` 插件。所以用 `editable: false` 构造 `Editor`、之后再
+`setEditable(true)`，列宽拖拽不会恢复——插件从未注册，也没有补注册的入口。
+
+core-only 宿主有两种规避方式：
+
+- 一律以 `editable: true` 构造，视图创建后（如 `onMount` 回调里）再
+  `editor.setEditable(真实值)`；
+- 确需从只读切到可编辑时，销毁并重建 `Editor`。
+
+`<UltraEditor>` 已自动规避：它始终以可编辑构造，视图就绪后再同步 `editable` prop，
+调用方无需处理。
 
 core 默认入口同步包含 lowlight 的 common 语言集（37 种主流语言）；lean 子路径不注册任何语言，由调用方自己决定：
 
@@ -144,6 +160,8 @@ const lowlight = createLowlight();
 lowlight.register('typescript', typescript);
 // <UltraEditor :lowlight="lowlight" />
 ```
+
+> 示例里的 `highlight.js` 不是本 SDK 的直接依赖：SDK 只直接依赖 lowlight，highlight.js 是它的传递依赖。消费方需要自行安装：`pnpm add highlight.js`。
 
 自己组装扩展时，这两步对应 core 导出的 `loadCommonLanguages(lowlight)` 与 `refreshCodeHighlighting(editor)` —— 后者用来重绘语法到位之前就已经画出来的代码块（lowlight 插件只在文档变化时才重算高亮）。
 
@@ -187,6 +205,7 @@ looksLikeMarkdown(text); // 这段纯文本值不值得当 Markdown 解析
 
 方言是 CommonMark 的常用部分 + GFM 表格与删除线，也就是本编辑器 schema 装得下的子集：标题、段落、加粗 / 斜体 / 删除线 / 行内代码 / 链接、有序无序列表（含嵌套）、引用、围栏代码块（带语言）、分割线、图片、表格、硬换行。
 
+- **实体引用按常用子集解码**：支持 `&amp;`、`&#65;`、`&#x41;` 这类命名 / 数字实体（命名表是常用子集，不是全量 HTML5 表）；未收录的实体按字面文本保留。源码模式写出的字面 `&amp;` 会被转义成 `&amp;amp;`，再读回来仍是同一个 `&amp;`。
 - **Markdown 表达不了的会降级而不是丢失**：下划线和文字颜色留下文字，分栏按顺序摊平成若干块。
 - **源码里的裸 HTML 一律转义**，`javascript:` 链接和非图片 `data:` URL 直接拒绝 —— 从剪贴板来的 Markdown 是不可信输入。
 - **粘贴自动识别是保守的**：一个块级语法（`# `、`- `、`> `、围栏、表格分隔行……）即可判定；只有行内语法时要出现两种以上才算。把别人的普通段落重排，比让一行 `# text` 原样落地更糟。剪贴板里带 `text/html` 时不接管，代码块内也不接管。

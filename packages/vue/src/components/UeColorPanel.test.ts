@@ -174,6 +174,47 @@ describe('UeColorPanel', () => {
     expect(document.activeElement).toBe(swatches()[0]);
   });
 
+  it('hands focus back to the trigger when Escape closes the panel', async () => {
+    // 面板按 v-if 卸载，里面拿过焦点的色块随之消失；不还焦点的话键盘用户
+    // 每次关面板都被丢到 body，得重新 Tab 整个工具栏才能回到触发按钮。
+    const trigger = document.createElement('button');
+    document.body.append(trigger);
+    await open({ trigger });
+    expect(document.activeElement).toBe(swatches()[0]);
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await wrapper.setProps({ visible: false });
+    await wrapper.vm.$nextTick();
+
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('leaves focus alone when the user has already moved on to something else', async () => {
+    // 点面板外面关闭时，焦点已经属于被点的地方；这时把焦点抢回 trigger，
+    // 等于用户每关一次面板就被弹回去一次。
+    const trigger = document.createElement('button');
+    const field = document.createElement('input');
+    document.body.append(trigger, field);
+    await open({ trigger });
+
+    field.focus();
+    await wrapper.setProps({ visible: false });
+    await wrapper.vm.$nextTick();
+
+    expect(document.activeElement).toBe(field);
+  });
+
+  it('closes without a trigger without disturbing focus', async () => {
+    await open();
+    expect(document.activeElement).toBe(swatches()[0]);
+
+    await wrapper.setProps({ visible: false });
+    await wrapper.vm.$nextTick();
+
+    // 没有 trigger 可还，焦点随被卸载的面板回到 body 即可。
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it('closes on Escape and on a click outside itself', async () => {
     await open();
 
@@ -440,11 +481,26 @@ describe('UeColorPanel custom colour', () => {
     expect(rail()?.getAttribute('aria-valuenow')).toBe('28');
   });
 
+  it('keeps the page still when the hue rail receives an up or down arrow', async () => {
+    // 上下键在色相轨上没有含义，默认行为是滚动页面；页面一滚，useFloating 的
+    // closeOnScroll 就会把整个面板关掉——按一下箭头，面板没了。
+    await openCustom();
+
+    for (const key of ['ArrowUp', 'ArrowDown']) {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      rail()!.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    }
+
+    // 阻止默认不等于接管它们：色相仍只由左右键推进。
+    expect(rail()?.getAttribute('aria-valuenow')).toBe('0');
+  });
+
   it('ignores a key that means nothing to the track it was pressed on', async () => {
     await openCustom();
 
     press(area()!, 'a');
-    press(rail()!, 'ArrowUp');
+    press(rail()!, 'a');
     await wrapper.vm.$nextTick();
 
     expect(hexField()?.value).toBe('#ff0000');

@@ -65,7 +65,7 @@ const upload: UploadHandler = async (blob, filename) => {
 
 ### fetchImage
 
-旋转和裁切需要把已有图片重新取回来编码。默认用 `fetch(src, { credentials: 'include' })`。如果你的图床需要特殊鉴权：
+旋转和裁切需要把已有图片重新取回来编码。默认用 `fetch(src, { credentials: 'same-origin' })` —— `src` 来自文档内容，不能替它向跨域地址携带凭据。如果你的图床需要跨域凭据，注入自己的 `fetchImage` 显式开启：
 
 ```vue
 <UltraEditor :fetch-image="(src) => myApi.getBlob(src)" />

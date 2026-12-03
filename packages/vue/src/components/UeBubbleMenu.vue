@@ -20,6 +20,9 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: 'ai', task: AITask): void }>();
 
 const visible = ref(false);
+// 与 `visible` 分开：选区滚出视口时只是不渲染，滚动监听仍要留着，否则滚回来
+// 时没有任何事务把气泡叫回来。
+const offscreen = ref(false);
 const rect = ref({ left: 0, top: 0 });
 const menuOpen = ref(false);
 const menuAbove = ref(false);
@@ -45,7 +48,7 @@ const GAP = 8;
 /** Last measured size, so a re-show lands in the right place on its first frame. */
 let box = { width: 0, height: 0 };
 
-type Coords = { left: number; top: number; bottom: number };
+type Coords = { left: number; right: number; top: number; bottom: number };
 
 /**
  * Centre the bubble over the selection, above it by preference.
@@ -70,6 +73,20 @@ function positionFor(start: Coords, end: Coords, size: { width: number; height: 
  */
 function isFormattingSelection(selection: Selection): selection is TextSelection | AllSelection {
   return selection instanceof TextSelection || selection instanceof AllSelection;
+}
+
+/**
+ * 选区包围盒整个落在视口外。
+ *
+ * 夹取只在选区还看得见时有意义：整段文字都滚出去后，`clampToViewport` 会把
+ * 气泡钉在视口边缘，看上去仍依附于那段看不见的文字。
+ */
+function isOutsideViewport(start: Coords, end: Coords) {
+  const left = Math.min(start.left, end.left);
+  const right = Math.max(start.right, end.right);
+  const top = Math.min(start.top, end.top);
+  const bottom = Math.max(start.bottom, end.bottom);
+  return bottom < 0 || top > window.innerHeight || right < 0 || left > window.innerWidth;
 }
 
 function update() {
@@ -102,6 +119,15 @@ function update() {
 
   const start = view.coordsAtPos(from);
   const end = view.coordsAtPos(to);
+
+  offscreen.value = isOutsideViewport(start, end);
+  if (offscreen.value) {
+    menuOpen.value = false;
+    // 仍然标记为可见，好让滚动/缩放监听继续存在，滚回视口时能自己恢复。
+    visible.value = true;
+    return;
+  }
+
   rect.value = positionFor(start, end, box);
   visible.value = true;
 
@@ -201,7 +227,7 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body">
     <div
-      v-if="visible"
+      v-if="visible && !offscreen"
       ref="root"
       class="ue-bubble"
       :style="{ left: rect.left + 'px', top: rect.top + 'px' }"

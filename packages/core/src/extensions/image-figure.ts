@@ -139,6 +139,10 @@ export const ImageFigure = Image.extend({
         caption.textContent = value ?? '';
         caption.style.display = value ? '' : 'none';
       };
+      const syncAttribute = (name: 'alt' | 'title', value: unknown) => {
+        if (value == null) el.removeAttribute(name);
+        else el.setAttribute(name, String(value));
+      };
       const merged = mergeAttributes(optionHTMLAttributes, HTMLAttributes);
       Object.entries(merged).forEach(([key, value]) => {
         if (value == null) return;
@@ -190,6 +194,10 @@ export const ImageFigure = Image.extend({
           }
           el.style.width = updatedNode.attrs.width ? `${updatedNode.attrs.width}px` : '';
           el.style.height = updatedNode.attrs.height ? `${updatedNode.attrs.height}px` : '';
+          // alt / title 是宿主可以直接改的属性（例如设置说明文字时一起写 alt）；
+          // 不同步的话，编辑态会一直显示旧值，直到重新解析文档才更新。
+          syncAttribute('alt', updatedNode.attrs.alt);
+          syncAttribute('title', updatedNode.attrs.title);
           syncCaption(updatedNode.attrs.caption as string | null);
           return true;
         },

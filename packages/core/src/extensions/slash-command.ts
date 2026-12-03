@@ -1,5 +1,5 @@
 import { Extension, type Editor, type Range } from '@tiptap/core';
-import { Suggestion, type SuggestionOptions } from '@tiptap/suggestion';
+import { Suggestion, exitSuggestion, type SuggestionOptions } from '@tiptap/suggestion';
 import { PluginKey } from '@tiptap/pm/state';
 import { resolveToggle, type AITask, type Toggle } from '../ai/types';
 import type { MessageKey } from '../i18n';
@@ -25,6 +25,17 @@ export interface SlashItem {
 }
 
 export const slashCommandKey = new PluginKey('ueSlashCommand');
+
+/**
+ * 让 Suggestion 插件真正退出，用于外部点击/滚动关掉面板的场景。
+ *
+ * 只把渲染层的 `visible` 置 false 不够：插件仍处于 active，装饰节点留在文档里，
+ * 键盘处理也还挂着，直到作者把 `/query` 删掉才自然结束。这里只发一个退出 meta，
+ * 完全不碰文档——关闭面板不能以删除作者已经输入的查询文本为代价。
+ */
+export function dismissSlash(editor: Editor): void {
+  exitSuggestion(editor.view, slashCommandKey);
+}
 
 /** Item catalogue. Filtered by the host via `SlashCommandOptions.items`. */
 export const DEFAULT_SLASH_ITEMS: SlashItem[] = [

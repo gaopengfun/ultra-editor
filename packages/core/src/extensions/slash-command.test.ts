@@ -5,6 +5,7 @@ import { createUltraKit } from '../kit';
 import {
   DEFAULT_SLASH_ITEMS,
   SlashCommand,
+  dismissSlash,
   type SlashCommandOptions,
   type SlashContext,
   type SlashItem
@@ -218,6 +219,39 @@ describe('slash command dispatch', () => {
 
     expect(onAI).toHaveBeenCalledWith('continue');
     expect(ui.editor.getHTML()).toBe('<p></p>');
+  });
+});
+
+// 面板被外部点击/滚动关掉时，只把渲染层的 visible 置 false 不够：Suggestion 插件
+// 仍处于 active，装饰节点留在文档里，直到查询自然结束。dismissSlash 负责补上退出。
+describe('slash dismissal', () => {
+  it('退出建议但不删除作者已输入的查询文本', async () => {
+    const ui = palette();
+    await ui.type('/h1');
+    expect(ui.opened()).toBe(true);
+
+    dismissSlash(ui.editor);
+
+    expect(ui.opened()).toBe(false);
+    // 关面板不能顺手删掉文本：用户输入不属于关闭动作的代价。
+    expect(ui.editor.getText()).toBe('/h1');
+  });
+
+  it('退出后在新位置再打一个斜杠能重新打开', async () => {
+    const ui = palette();
+    await ui.type('/h1');
+    dismissSlash(ui.editor);
+    expect(ui.opened()).toBe(false);
+
+    // 斜杠前要有空白：`/h1/` 里的第二个 `/` 是字面字符，插件本来就不该匹配。
+    await ui.type(' /');
+
+    // 退出时记下的 dismissedRange 只针对旧位置；换一个位置打 `/` 必须重新打开。
+    expect(ui.opened()).toBe(true);
+    // 没有 provider，AI 分组照常隐藏；其余完整列表回来即说明是重新打开而非残留。
+    expect(ui.keys()).toEqual(
+      DEFAULT_SLASH_ITEMS.filter((item) => item.group !== 'ai').map((item) => item.key)
+    );
   });
 });
 

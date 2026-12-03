@@ -19,8 +19,10 @@ import {
   createTranslator,
   createLeanUltraKit,
   DEFAULT_SLASH_ITEMS,
+  dismissSlash,
   docToMarkdown,
   isAIStreamTransaction,
+  isSafeImageUrl,
   isSafeLinkUrl,
   loadCommonLanguages,
   markdownToHTML,
@@ -122,7 +124,13 @@ const lowlight = props.lowlight ?? createLowlight();
 
 onMounted(async () => {
   if (props.lowlight) return;
-  await loadCommonLanguages(lowlight);
+  try {
+    await loadCommonLanguages(lowlight);
+  } catch {
+    // 语言 chunk 拉取失败不能变成一个未处理的 rejection。代码块的语言菜单会
+    // 给出失败提示与重试入口，这里只跳过这次重绘。
+    return;
+  }
   const instance = editor.value;
   // The import can outlive the component; a torn-down editor has nothing to paint.
   if (instance && !instance.isDestroyed) refreshCodeHighlighting(instance);
@@ -759,6 +767,17 @@ async function setCaption() {
   }
 }
 
+/**
+ * 上传回调返回的 URL 是宿主代码产出，和文档里粘贴来的 HTML 一样不可信。
+ * 旋转 / 裁切都要把它写回节点，写入前必须过与粘贴上传同一份图片白名单，
+ * 否则一个坏回调就能把 `javascript:` 塞进文档（序列化时才会被剥离）。
+ */
+async function uploadBlob(blob: Blob, filename: string): Promise<string> {
+  const url = await upload.value.upload(blob, filename);
+  if (!isSafeImageUrl(url)) throw new Error('unsafe-url');
+  return url;
+}
+
 async function rotate(degrees: 90 | -90) {
   if (rotating.value) return;
   const target = trackSelectedImage();
@@ -775,7 +794,7 @@ async function rotate(degrees: 90 | -90) {
     );
     if (blob.size > upload.value.maxSize) throw new Error('too-large');
 
-    const url = await upload.value.upload(blob, 'rotate.png');
+    const url = await uploadBlob(blob, 'rotate.png');
     if (target.update({ src: url, width: null, height: null })) {
       toasts.success(t.value('image.rotated'));
     }
@@ -813,7 +832,7 @@ async function onCropped(blob: Blob) {
   const notice = toasts.loading(t.value('image.uploading'));
   try {
     if (blob.size > upload.value.maxSize) throw new Error('too-large');
-    const url = await upload.value.upload(blob, 'crop.png');
+    const url = await uploadBlob(blob, 'crop.png');
     target?.update({ src: url, width: null, height: null });
   } catch {
     toasts.error(t.value('image.uploadFailed'));
@@ -908,6 +927,19 @@ const clearCellColor = () => {
 function onSlashSelect(item: SlashItem) {
   slash.command?.(item);
   slash.visible = false;
+}
+
+/**
+ * 面板自己关掉（外点、滚动丢失锚点）时，插件不会自动退出：它还在 active，
+ * 装饰节点与键盘处理也还在。这里补一次退出，下一次 `/` 才能正常重新打开；
+ * Escape 不用走这条路——插件自己会 dispatchExit。
+ */
+function onSlashClose() {
+  slash.visible = false;
+  const instance = editor.value;
+  /* v8 ignore next -- 关闭事件只会在编辑器挂载后产生 */
+  if (!instance) return;
+  dismissSlash(instance);
 }
 
 /* Public API ----------------------------------------------------------------- */
@@ -1045,7 +1077,7 @@ defineExpose({
       :position="slashPosition"
       @select="onSlashSelect"
       @hover="slash.index = $event"
-      @close="slash.visible = false"
+      @close="onSlashClose"
     />
 
     <UeBubbleMenu

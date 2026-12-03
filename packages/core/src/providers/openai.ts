@@ -11,6 +11,7 @@ export interface OpenAIProviderOptions {
   /** Defaults to OpenAI. Any OpenAI-compatible endpoint works: DeepSeek, Kimi, Ollama, vLLM. */
   baseURL?: string;
   model?: string;
+  /** 不设置时不发送该字段（交给服务端默认）；需要固定温度请显式传入。 */
   temperature?: number;
   maxTokens?: number;
   headers?: Record<string, string>;
@@ -37,7 +38,7 @@ export function createOpenAIProvider(options: OpenAIProviderOptions = {}): AIPro
     apiKey,
     baseURL = 'https://api.openai.com/v1',
     model = 'gpt-4o-mini',
-    temperature = 0.7,
+    temperature,
     maxTokens,
     headers = {},
     promptFor: buildPrompt = promptFor,
@@ -59,7 +60,9 @@ export function createOpenAIProvider(options: OpenAIProviderOptions = {}): AIPro
         body: JSON.stringify({
           model,
           stream: true,
-          temperature,
+          // 未配置时整键省略，交给服务端默认——显式 `temperature: undefined`
+          // 同样不发。写死一个默认值会覆盖掉模型自带的最佳取值。
+          ...(temperature !== undefined ? { temperature } : {}),
           ...(maxTokens ? { max_tokens: maxTokens } : {}),
           messages: [
             { role: 'system', content: prompt.system },
@@ -68,8 +71,8 @@ export function createOpenAIProvider(options: OpenAIProviderOptions = {}): AIPro
         })
       });
 
-      await assertOk(response);
-      await assertEventStream(response);
+      await assertOk(response, signal);
+      await assertEventStream(response, signal);
 
       for await (const payload of readSSE(response, signal)) {
         if (payload === '[DONE]') return;

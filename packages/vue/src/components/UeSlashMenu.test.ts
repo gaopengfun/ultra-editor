@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { createTranslator, type SlashItem } from '@ultra-editor/core';
@@ -6,9 +6,18 @@ import UeSlashMenu from './UeSlashMenu.vue';
 
 let wrapper: VueWrapper;
 
+// jsdom 不实现 scrollIntoView；组件会在高亮移动时调用它，先把桩装上，
+// 顺带用它断言「滚的是当前高亮那一项」。
+const scrollIntoView = vi.fn();
+
+beforeAll(() => {
+  HTMLElement.prototype.scrollIntoView = scrollIntoView;
+});
+
 afterEach(() => {
   wrapper?.unmount();
   document.body.innerHTML = '';
+  scrollIntoView.mockClear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -170,6 +179,45 @@ describe('UeSlashMenu', () => {
 
     expect(options()[3].getAttribute('aria-selected')).toBe('true');
     expect(options()[0].getAttribute('aria-selected')).toBe('false');
+  });
+
+  // 矮视口下命令多到列表放不下，键盘把高亮推到可见区之外后，回车执行的是
+  // 用户根本看不见的那一条。高亮一变就把它拉回可视区，只滚到「刚好露出」，
+  // 不把列表顶部一路甩走。
+  it('scrolls the highlighted option into view whenever the index moves', async () => {
+    render({ index: 0 });
+    await nextTick();
+    scrollIntoView.mockClear();
+
+    await wrapper.setProps({ index: 2 });
+    await nextTick();
+
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+    expect(scrollIntoView.mock.instances[0]).toBe(options()[2]);
+  });
+
+  it('does not chase the highlight while the palette is hidden', async () => {
+    render({ visible: false, index: 0 });
+    await nextTick();
+    scrollIntoView.mockClear();
+
+    await wrapper.setProps({ index: 2 });
+    await nextTick();
+
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it('holds still when the index outruns the list', async () => {
+    // items 与 index 是两个 prop，父级过滤后重排的间隙里可能暂时对不上。
+    render({ index: 0 });
+    await nextTick();
+    scrollIntoView.mockClear();
+
+    await wrapper.setProps({ index: 99 });
+    await nextTick();
+
+    expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
   it('emits select with the whole item — not its position — when one is clicked', () => {

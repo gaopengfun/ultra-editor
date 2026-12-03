@@ -58,7 +58,12 @@ export interface Prompt {
 }
 
 export function promptFor(request: AIRequest): Prompt {
-  const build = TASK_INSTRUCTIONS[request.task] ?? TASK_INSTRUCTIONS.custom;
+  // 必须做自身属性判断，不能直接下标：`constructor`、`toString`、`__proto__`
+  // 这类原型链键会命中 `Object.prototype`，被当成模板函数调用后 user 就不再是
+  // 字符串。未知任务一律回退 custom。
+  const build = Object.prototype.hasOwnProperty.call(TASK_INSTRUCTIONS, request.task)
+    ? TASK_INSTRUCTIONS[request.task]
+    : TASK_INSTRUCTIONS.custom;
   const locale = request.locale ? ` The document language is ${request.locale}.` : '';
   return {
     system: RULES + locale,

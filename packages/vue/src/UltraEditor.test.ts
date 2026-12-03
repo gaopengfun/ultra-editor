@@ -2,15 +2,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import type { Editor } from '@tiptap/vue-3';
-import { createLowlight } from '@ultra-editor/core/lean';
+import { createLowlight, loadCommonLanguages } from '@ultra-editor/core/lean';
 import {
   DEFAULT_SLASH_ITEMS,
+  slashCommandKey,
   type AIProvider,
   type AITask,
   type UploadError
 } from '@ultra-editor/core';
 import UltraEditor from './UltraEditor.vue';
 import type { UltraEditorProps } from './types';
+
+// 语言 chunk 的加载走的是真实动态 import，无法从外部让它失败；只有把它换成
+// 可拒绝的替身，才能验证挂载路径把 rejection 接住。
+vi.mock('@ultra-editor/core/lean', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@ultra-editor/core/lean')>();
+  return { ...actual, loadCommonLanguages: vi.fn(actual.loadCommonLanguages) };
+});
 
 /**
  * jsdom ships no layout engine, so `Range` has no `getClientRects` at all. Tiptap's
@@ -239,6 +247,18 @@ describe('chrome', () => {
     // A host that brings its own instance owns the language set: no fetch, and
     // nothing added behind its back.
     expect(languagesOf()).toEqual(['custom']);
+  });
+
+  it('swallows a language pack that fails to fetch', async () => {
+    vi.mocked(loadCommonLanguages).mockRejectedValueOnce(new Error('chunk unavailable'));
+
+    await mountEditor();
+    await flushPromises();
+    await flushPromises();
+
+    // 挂载不能因为语言 chunk 拉取失败而留下未处理的 rejection；代码块的
+    // 语言菜单会给出失败提示和重试入口。
+    expect(languagesOf()).toHaveLength(0);
   });
 
   it('drops the toolbar when the host turns it off', async () => {
@@ -1452,6 +1472,19 @@ describe('rotating and cropping an image', () => {
     expect(toasts()).toEqual(['图片旋转失败，请重试']);
   });
 
+  it('rejects an unsafe URL returned by the rotation upload', async () => {
+    const upload = vi.fn(async () => 'javascript:alert(1)');
+    await openImageMenu({ upload, fetchImage: async () => new Blob(['jpeg']) });
+
+    menuItem('顺时针旋转 90°')?.click();
+    await flushPromises();
+    await flush();
+
+    expect(editor.getHTML()).toContain('src="/a.png"');
+    expect(editor.getHTML()).not.toContain('javascript:');
+    expect(toasts()).toEqual(['图片旋转失败，请重试']);
+  });
+
   it('refuses to upload a rotation that came back over the size limit', async () => {
     const upload = vi.fn(async () => 'https://cdn.example.com/rotated.png');
     await openImageMenu({ upload, maxImageSize: 1, fetchImage: async () => new Blob(['jpeg']) });
@@ -1487,6 +1520,31 @@ describe('rotating and cropping an image', () => {
     expect(upload).toHaveBeenCalledWith(expect.any(Blob), 'crop.png');
     expect(editor.getHTML()).toContain('src="https://cdn.example.com/cropped.png"');
     expect(document.body.querySelector('.ue-crop__stage')).toBeNull();
+  });
+
+  it('rejects an unsafe URL returned by the crop upload', async () => {
+    const upload = vi.fn(async () => 'javascript:alert(1)');
+    await openImageMenu({ upload, fetchImage: async () => new Blob(['jpeg']) });
+
+    menuItem('裁切')?.click();
+    await flushPromises();
+
+    wrapper.findComponent({ name: 'UeCropper' }).vm.$emit('update:modelValue', true);
+    await nextTick();
+
+    const img = await cropperImage();
+    Object.defineProperty(img, 'naturalWidth', { value: 800, configurable: true });
+    Object.defineProperty(img, 'naturalHeight', { value: 600, configurable: true });
+    img.dispatchEvent(new Event('load'));
+    await nextTick();
+
+    dialogButton('确定')?.click();
+    await flushPromises();
+    await flush();
+
+    expect(editor.getHTML()).toContain('src="/a.png"');
+    expect(editor.getHTML()).not.toContain('javascript:');
+    expect(toasts()).toEqual(['图片上传失败，请稍后重试']);
   });
 
   it('applies a delayed crop to the image that opened the cropper', async () => {
@@ -2060,6 +2118,46 @@ describe('the slash palette', () => {
     await nextTick();
 
     expect(slashMenu()).toBeNull();
+  });
+
+  // 只把 visible 置 false，插件仍是 active，装饰节点和退出状态都没人清；下一次
+  // 打开前必须先真的 exit。
+  it('leaves the suggestion when the author clicks away', async () => {
+    await openPalette();
+
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await settle();
+
+    expect(slashMenu()).toBeNull();
+    expect(slashCommandKey.getState(editor.state).active).toBe(false);
+    // 关闭面板不删除作者已经输入的 `/`。
+    expect(editor.getText()).toBe('/');
+  });
+
+  it('opens again after being dismissed by a click outside', async () => {
+    await openPalette();
+
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await settle();
+    expect(slashMenu()).toBeNull();
+
+    // 斜杠前要有空白：紧跟在 `/` 后的第二个 `/` 是字面字符。
+    editor.commands.insertContent(' /');
+    await settle();
+
+    expect(slashMenu()).not.toBeNull();
+  });
+
+  it('leaves the suggestion when the caret anchor is lost on scroll', async () => {
+    await openPalette();
+
+    // 装饰节点已经消失：面板量不到光标的新位置，只能关闭——关闭同样要退出建议。
+    vi.spyOn(editor.view.dom, 'querySelector').mockReturnValue(null);
+    window.dispatchEvent(new Event('scroll'));
+    await settle();
+
+    expect(slashMenu()).toBeNull();
+    expect(slashCommandKey.getState(editor.state).active).toBe(false);
   });
 
   it('stays out of the way entirely when the host disables it', async () => {

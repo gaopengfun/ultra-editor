@@ -1,4 +1,5 @@
 import type { Mark, Node as ProseMirrorNode } from '@tiptap/pm/model';
+import { ENTITY_PATTERN } from './parse';
 
 /**
  * ProseMirror document → Markdown.
@@ -22,6 +23,15 @@ import type { Mark, Node as ProseMirrorNode } from '@tiptap/pm/model';
  */
 const INLINE_ESCAPE = /([\\`*_[\]~])/g;
 
+/**
+ * 与解析器共用的实体语法（见 `parse.ts`）。
+ *
+ * 命中的 `&` 是字面文本里“看起来像实体”的起始：不转义的话，源码模式再解析时
+ * 会把它解码成对应字符（`&amp;` → `&`），一进一出就丢字符。普通 `&` 不匹配，
+ * 不制造无谓的转义噪声。代码段不走 `escapeInline`，link destination 也不走它。
+ */
+const ENTITY_REFERENCE = new RegExp(ENTITY_PATTERN, 'g');
+
 /** Markdown that only bites at the start of a line. */
 const LEADING_SYMBOL = /^(\s*)([#>+\-|])/;
 const LEADING_NUMBER = /^(\s*)(\d+)([.)])/;
@@ -36,7 +46,9 @@ const LEADING_NUMBER = /^(\s*)(\d+)([.)])/;
 const HEADING_TRAILING_HASH = /(^|[ \t])#+$/;
 
 function escapeInline(text: string): string {
-  return text.replace(INLINE_ESCAPE, '\\$1');
+  return text
+    .replace(ENTITY_REFERENCE, (match) => `&amp;${match.slice(1)}`)
+    .replace(INLINE_ESCAPE, '\\$1');
 }
 
 /**
@@ -120,6 +132,25 @@ function applyMark(mark: Mark, text: string): string {
   }
 }
 
+/**
+ * 强调/删除线的定界符旁边不能是空白，否则解析器读成字面符号而不是标记。
+ *
+ * link 不在其列：`[ b](url)` 本来就是合法写法，空格属于链接文本；移出去只会
+ * 让可点击范围缩小。
+ */
+const SPACE_SENSITIVE_MARKS = new Set(['bold', 'italic', 'strike']);
+
+/** 用标记包住文本，但把定界符边缘的空白留在外面（仅限必须如此的标记）。 */
+function wrapKeepingSpaceOutside(mark: Mark, text: string): string {
+  if (!SPACE_SENSITIVE_MARKS.has(mark.type.name)) return applyMark(mark, text);
+  const leading = /^\s*/.exec(text)![0];
+  const trailing = /\s*$/.exec(text)![0];
+  // 调用方已滤掉纯空白文本节点，这里的 core 必非空：escapeInline 不会删掉字符，
+  // 先包的 link 又一定以 `[` 开头。
+  const core = text.slice(leading.length, text.length - trailing.length);
+  return leading + applyMark(mark, core) + trailing;
+}
+
 /** A code span, with enough backticks to survive backticks in the content. */
 function codeSpan(text: string): string {
   let fence = '`';
@@ -154,21 +185,24 @@ function serializeInline(node: ProseMirrorNode): string {
       return;
     }
 
-    // 分隔符只有紧挨非空白字符时才有意义，所以标记边缘的空白必须留在标记外面。
-    // 写成 `**word **` 时，解析器读到的是斜体和字面星号，而不是粗体。
-    const leading = /^\s*/.exec(text)![0];
-    const trailing = /\s*$/.exec(text)![0];
-    const core = text.slice(leading.length, text.length - trailing.length);
-    if (!core) {
+    // 全是空白的文本节点没有标记写法；空白本身保留。
+    if (!text.trim()) {
       out += escapeInline(text);
       return;
     }
 
-    // Inner marks first, so `**[link](x)**` nests the way Markdown reads it.
-    out +=
-      leading +
-      child.marks.reduce<string>((acc, mark) => applyMark(mark, acc), escapeInline(core)) +
-      trailing;
+    // 链接先包住整段文本，边缘空白也一并留在方括号内：`[ b](url)` 解析回来
+    // 链接文本仍是 ` b`，可点击范围不会被空格挤掉。
+    let inline = escapeInline(text);
+    const link = child.marks.find((mark) => mark.type.name === 'link');
+    if (link) inline = applyMark(link, inline);
+
+    // 其余标记内层先包，`**[link](x)**` 才是 Markdown 读得回来的嵌套顺序。
+    // 强调/删除线再把定界符边缘的空白外移；此时原有的边缘空白已经在链接内部，
+    // 只有链接以外、真正贴着定界符的空白才需要移走。
+    out += child.marks
+      .filter((mark) => mark !== link)
+      .reduce<string>((acc, mark) => wrapKeepingSpaceOutside(mark, acc), inline);
   });
 
   return out;
@@ -243,6 +277,18 @@ function serializeTable(node: ProseMirrorNode): string {
 }
 
 /**
+ * 嵌套列表的首项是否以空段落开头？
+ *
+ * 空标记无法打断段落（CommonMark），解析器会把它并进父项的惰性续行，`-` 就
+ * 变成父项正文。所以这种嵌套列表必须与父项正文之间留一个空行——空行后的
+ * 空标记走 afterBlank 路径，仍能开出一个新的嵌套列表项。
+ */
+function startsWithEmptyItem(list: ProseMirrorNode): boolean {
+  const block = list.firstChild?.firstChild;
+  return block?.type.name === 'paragraph' && block.content.size === 0;
+}
+
+/**
  * One list item's contents.
  *
  * Blocks are separated by a blank line as usual, except for a nested list, which
@@ -265,13 +311,16 @@ function serializeListItem(item: ProseMirrorNode, depth: number): string {
     const nested = child.type.name === 'bulletList' || child.type.name === 'orderedList';
     // 嵌套列表直接接在父项后面（空行会让该项变成松散项）。例外是以非 1 开头
     // 的有序列表：没有空行时，解析器会把标记当成段落正文，因为非 1 的项
-    // 无法打断段落。
-    const startsMidway = child.type.name === 'orderedList' && (child.attrs.start as number) !== 1;
+    // 无法打断段落；首项为空的嵌套列表同理。
+    const needsBlank =
+      nested &&
+      ((child.type.name === 'orderedList' && (child.attrs.start as number) !== 1) ||
+        startsWithEmptyItem(child));
     if (!out) {
       // 首段为空时这个换行让 `prefixLines` 把空行写成只有标记的一行。
       out = emptyFirstPending ? `\n${block}` : block;
     } else {
-      out = `${out}${nested && !startsMidway ? '\n' : '\n\n'}${block}`;
+      out = `${out}${nested && !needsBlank ? '\n' : '\n\n'}${block}`;
     }
   });
   return out;

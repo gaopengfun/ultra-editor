@@ -20,13 +20,15 @@ afterEach(() => {
 const hint = ({ rows, cols }: { rows: number; cols: number }) => `${rows} × ${cols}`;
 
 const trigger = () => wrapper.get('button.ue-tb-btn');
-const panel = () => wrapper.find('.ue-popover__panel');
-const cells = () => wrapper.findAll('.ue-grid__cell');
+/** 面板 Teleport 到 body，不在 `wrapper.element` 里。 */
+const panel = () => document.body.querySelector<HTMLElement>('.ue-popover__panel');
+const grid = () => document.body.querySelector<HTMLElement>('.ue-grid');
+const cells = () => Array.from(document.body.querySelectorAll<HTMLElement>('.ue-grid__cell'));
 const lit = () =>
   cells()
-    .map((cell, index) => (cell.classes().includes('is-on') ? index : -1))
+    .map((cell, index) => (cell.classList.contains('is-on') ? index : -1))
     .filter((index) => index >= 0);
-const caption = () => wrapper.get('.ue-grid__label').text();
+const caption = () => document.body.querySelector('.ue-grid__label')?.textContent?.trim();
 
 function render(props: Record<string, unknown> = {}) {
   wrapper = mount(UeGridPicker, {
@@ -36,16 +38,18 @@ function render(props: Record<string, unknown> = {}) {
   return wrapper;
 }
 
-const hover = (index: number) => cells()[index].trigger('mouseenter');
+/** Teleport 后不能再用 VTU 的 trigger，直接派发原生事件。 */
+const hover = (index: number) =>
+  cells()[index].dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
 
 describe('UeGridPicker', () => {
   it('keeps the panel closed until the trigger is clicked', async () => {
     render();
-    expect(panel().exists()).toBe(false);
+    expect(panel()).toBeNull();
 
     await trigger().trigger('click');
 
-    expect(panel().exists()).toBe(true);
+    expect(panel()).not.toBeNull();
     expect(trigger().classes()).toContain('is-active');
   });
 
@@ -54,7 +58,7 @@ describe('UeGridPicker', () => {
     await trigger().trigger('click');
     await trigger().trigger('click');
 
-    expect(panel().exists()).toBe(false);
+    expect(panel()).toBeNull();
     expect(trigger().classes()).not.toContain('is-active');
   });
 
@@ -69,10 +73,46 @@ describe('UeGridPicker', () => {
       new MouseEvent('mousedown', { bubbles: true, cancelable: true })
     );
     trigger().element.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    await wrapper.vm.$nextTick();
+    await nextTick();
 
-    expect(panel().exists()).toBe(false);
+    expect(panel()).toBeNull();
     expect(trigger().classes()).not.toContain('is-active');
+  });
+
+  // 面板是 `position: fixed`。只要祖先带 transform / filter / contain，fixed 就
+  // 相对该祖先定位，整个面板会偏出一截。Teleport 到 body 才能保证锚点就是视口坐标。
+  it('teleports the panel out of a transformed ancestor', async () => {
+    const host = document.createElement('div');
+    host.style.transform = 'translate(40px, 40px)';
+    document.body.appendChild(host);
+
+    wrapper = mount(UeGridPicker, {
+      props: { icon: 'table', title: '表格', cols: 4, hint },
+      attachTo: host
+    });
+
+    const root = wrapper.element as HTMLElement;
+    root.getBoundingClientRect = () =>
+      ({
+        left: 100,
+        top: 100,
+        right: 140,
+        bottom: 124,
+        width: 40,
+        height: 24,
+        x: 100,
+        y: 100,
+        toJSON: () => ({})
+      }) as DOMRect;
+
+    await trigger().trigger('click');
+    await nextTick();
+
+    expect(panel()?.parentElement).toBe(document.body);
+    expect(host.querySelector('.ue-popover__panel')).toBeNull();
+    // 锚在触发器左下角下方 6px，没有被祖先的 transform 再推 40px。
+    expect(panel()?.style.left).toBe('100px');
+    expect(panel()?.style.top).toBe('130px');
   });
 
   it('lays out a single row of cells when no row count is given', async () => {
@@ -80,7 +120,7 @@ describe('UeGridPicker', () => {
     await trigger().trigger('click');
 
     expect(cells()).toHaveLength(5);
-    expect(wrapper.get('.ue-grid').attributes('style')).toContain('repeat(5, 16px)');
+    expect(grid()?.getAttribute('style')).toContain('repeat(5, 16px)');
   });
 
   it('lays out a rows × cols matrix when both bounds are given', async () => {
@@ -88,8 +128,8 @@ describe('UeGridPicker', () => {
     await trigger().trigger('click');
 
     expect(cells()).toHaveLength(12);
-    expect(wrapper.get('.ue-grid').attributes('role')).toBe('grid');
-    expect(wrapper.get('.ue-grid').attributes('aria-label')).toBe('表格');
+    expect(grid()?.getAttribute('role')).toBe('grid');
+    expect(grid()?.getAttribute('aria-label')).toBe('表格');
   });
 
   it('previews an r × c block when the cell at (r, c) is hovered', async () => {
@@ -97,7 +137,8 @@ describe('UeGridPicker', () => {
     await trigger().trigger('click');
 
     // Row 2, column 3 → the zero-based index 6 in a 4-wide grid.
-    await hover(6);
+    hover(6);
+    await nextTick();
 
     expect(lit()).toEqual([0, 1, 2, 4, 5, 6]);
   });
@@ -114,10 +155,12 @@ describe('UeGridPicker', () => {
     await trigger().trigger('click');
     expect(caption()).toBe('表格');
 
-    await hover(6);
+    hover(6);
+    await nextTick();
     expect(caption()).toBe('2 × 3');
 
-    await panel().trigger('mouseleave');
+    panel()?.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }));
+    await nextTick();
     expect(caption()).toBe('表格');
     expect(lit()).toEqual([]);
   });
@@ -126,7 +169,7 @@ describe('UeGridPicker', () => {
     render({ rows: 2, cols: 2 });
     await trigger().trigger('click');
 
-    expect(cells().map((cell) => cell.attributes('aria-label'))).toEqual([
+    expect(cells().map((cell) => cell.getAttribute('aria-label'))).toEqual([
       '1 × 1',
       '1 × 2',
       '2 × 1',
@@ -137,16 +180,18 @@ describe('UeGridPicker', () => {
   it('emits the picked dimensions and closes', async () => {
     render({ rows: 3, cols: 4 });
     await trigger().trigger('click');
-    await cells()[6].trigger('click');
+    cells()[6].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await nextTick();
 
     expect(wrapper.emitted('pick')).toEqual([[{ rows: 2, cols: 3 }]]);
-    expect(panel().exists()).toBe(false);
+    expect(panel()).toBeNull();
   });
 
   it('forgets the previous hover when reopened', async () => {
     render({ rows: 3, cols: 4 });
     await trigger().trigger('click');
-    await hover(6);
+    hover(6);
+    await nextTick();
     await trigger().trigger('click');
     await trigger().trigger('click');
 
@@ -162,7 +207,7 @@ describe('UeGridPicker', () => {
 
     await trigger().trigger('click');
     const cellDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
-    cells()[0].element.dispatchEvent(cellDown);
+    cells()[0].dispatchEvent(cellDown);
     expect(cellDown.defaultPrevented).toBe(true);
   });
 
@@ -171,9 +216,9 @@ describe('UeGridPicker', () => {
 
     expect(trigger().attributes('disabled')).toBeDefined();
     trigger().element.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    await wrapper.vm.$nextTick();
+    await nextTick();
 
-    expect(panel().exists()).toBe(false);
+    expect(panel()).toBeNull();
     expect(wrapper.emitted('pick')).toBeUndefined();
   });
 
@@ -182,13 +227,13 @@ describe('UeGridPicker', () => {
     await trigger().trigger('click');
     await settle();
 
-    wrapper.get('.ue-grid').element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    await wrapper.vm.$nextTick();
-    expect(panel().exists()).toBe(true);
+    grid()!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await nextTick();
+    expect(panel()).not.toBeNull();
 
     document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    await wrapper.vm.$nextTick();
-    expect(panel().exists()).toBe(false);
+    await nextTick();
+    expect(panel()).toBeNull();
   });
 
   it('stops listening for outside clicks once closed and after unmount', async () => {

@@ -248,18 +248,59 @@ describe('visibility', () => {
   });
 
   it('keeps itself inside the viewport when the selection sits at the very edge', async () => {
-    vi.spyOn(editor.view, 'coordsAtPos').mockReturnValue({
-      left: -80,
-      right: -80,
-      top: 4,
-      bottom: 20
-    });
+    // 选区只有前半段在视口外：仍要夹回边界。整个选区都在视口外时才隐藏，
+    // 见下方「scrolled fully out」用例。
+    vi.spyOn(editor.view, 'coordsAtPos').mockImplementation((pos) =>
+      pos === 1
+        ? { left: -80, right: -80, top: 4, bottom: 20 }
+        : { left: 120, right: 120, top: 4, bottom: 20 }
+    );
 
     await select(1, 3);
     await nextTick();
 
     expect(bubble()?.style.left).toBe('8px');
     expect(bubble()?.style.top).toBe('28px');
+  });
+
+  // 选区整个滚出视口后，夹取会给气泡一个贴着视口边缘的坐标，看起来仍依附于一
+  // 段根本看不见的文字。四个方向都应当直接隐藏，滚回来再重新出现。
+  it('hides itself when the selection has scrolled fully out of the viewport', async () => {
+    const coords = vi
+      .spyOn(editor.view, 'coordsAtPos')
+      .mockImplementation((pos) =>
+        pos === 1
+          ? { left: 200, right: 210, top: 100, bottom: 120 }
+          : { left: 300, right: 310, top: 100, bottom: 120 }
+      );
+
+    await select(1, 3);
+    expect(bubble()).not.toBeNull();
+
+    const OUTSIDE = [
+      { left: 200, right: 210, top: -60, bottom: -40 }, // 上方
+      { left: 200, right: 210, top: 900, bottom: 920 }, // 下方
+      { left: -120, right: -110, top: 100, bottom: 120 }, // 左侧
+      { left: 1200, right: 1210, top: 100, bottom: 120 } // 右侧
+    ];
+
+    for (const point of OUTSIDE) {
+      coords.mockReturnValue(point);
+      window.dispatchEvent(new Event('scroll'));
+      await nextTick();
+      expect(bubble()).toBeNull();
+    }
+
+    // 滚回视口：监听仍在，气泡应当重新出现。
+    coords.mockImplementation((pos) =>
+      pos === 1
+        ? { left: 200, right: 210, top: 100, bottom: 120 }
+        : { left: 300, right: 310, top: 100, bottom: 120 }
+    );
+    window.dispatchEvent(new Event('scroll'));
+    await nextTick();
+
+    expect(bubble()).not.toBeNull();
   });
 
   // The editor can be torn down with a selection still live, between the bubble

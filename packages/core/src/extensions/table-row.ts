@@ -168,6 +168,9 @@ function rowResizingPlugin() {
 
         mousedown(view, event) {
           if (!view.editable) return false;
+          // 只有左键是「调行高」。右键菜单、中键粘贴都会触发 mousedown，零位移
+          // 的一次右键若照常起拖，松手时会把当前行高写进文档并占掉一步撤销。
+          if (event.button !== 0) return false;
           // 窗口外松开会让 mouseup 丢失，上一次拖拽的 document 监听仍然挂着。
           // `endDrag` 只有一个槽位，再起拖拽前必须先结束旧的，否则旧监听既无法
           // 被后续的只读切换清理，也不会在销毁时解绑。这里必须连预览一起清掉：

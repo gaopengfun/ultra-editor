@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Editor, Node as TiptapNode } from '@tiptap/core';
+import { Editor, Node as TiptapNode, type JSONContent } from '@tiptap/core';
 import { createUltraKit } from '../kit';
 import { ImageFigure } from '../extensions/image-figure';
 import { docToMarkdown } from './serialize';
@@ -26,6 +26,37 @@ function roundTrip(markdown: string): string {
   const out = docToMarkdown(editor.state.doc);
   editor.destroy();
   return out;
+}
+
+/** 文档里的内联节点 → Markdown。用 JSON 构造：HTML 解析会 trim 掉块边缘的空白。 */
+function markdownOfInline(content: JSONContent[]): string {
+  const element = document.createElement('div');
+  document.body.appendChild(element);
+  const editor = new Editor({
+    element,
+    extensions: createUltraKit(),
+    content: { type: 'doc', content: [{ type: 'paragraph', content }] }
+  });
+  const markdown = docToMarkdown(editor.state.doc);
+  editor.destroy();
+  return markdown;
+}
+
+/** 文档里的字面文本 → Markdown。从节点构造，避免 HTML 转义把被测文本提前改写。 */
+function markdownOfText(text: string): string {
+  const element = document.createElement('div');
+  document.body.appendChild(element);
+  const editor = new Editor({
+    element,
+    extensions: createUltraKit(),
+    content: {
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text }] }]
+    }
+  });
+  const markdown = docToMarkdown(editor.state.doc);
+  editor.destroy();
+  return markdown;
 }
 
 describe('document to markdown', () => {
@@ -84,6 +115,37 @@ describe('document to markdown', () => {
     );
   });
 
+  it('escapes literal text the parser would read back as an entity', () => {
+    // 字面文本 `&amp;` 不是 Markdown 实体；不转义的话源码模式一进一出就被解码成 `&`。
+    // 只把“实体语法”的起始 `&` 写成 `&amp;`，再解析一层正好还原字面序列。
+    expect(markdownOfText('&amp;')).toBe('&amp;amp;');
+    expect(markdownOfText('&lt;')).toBe('&amp;lt;');
+    expect(markdownOfText('&copy;')).toBe('&amp;copy;');
+    expect(markdownOfText('AT&amp;T')).toBe('AT&amp;amp;T');
+    expect(markdownOfText('&#65;')).toBe('&amp;#65;');
+    expect(markdownOfText('&#x41;')).toBe('&amp;#x41;');
+
+    // 不构成实体语法的 `&` 保持原样，不制造无谓的转义噪声。
+    expect(markdownOfText('a & b')).toBe('a & b');
+    expect(markdownOfText('x &amp y')).toBe('x &amp y');
+  });
+
+  it('round-trips literal entity-like text through markdown', () => {
+    for (const text of [
+      '&amp;',
+      '&lt;',
+      '&copy;',
+      'AT&amp;T',
+      '&#65;',
+      '&#x41;',
+      'a & b',
+      'x &amp y'
+    ]) {
+      const markdown = markdownOfText(text);
+      expect(roundTrip(markdown)).toBe(markdown);
+    }
+  });
+
   it('still writes a real strikethrough, tildes in its text and all', () => {
     expect(toMarkdown('<p><s>删</s></p>')).toBe('~~删~~');
     expect(markdownToHTML(toMarkdown('<p><s>a~b</s></p>'))).toBe('<p><s>a~b</s></p>');
@@ -121,6 +183,53 @@ describe('document to markdown', () => {
 
     // `[文字]()` would only read back as broken syntax.
     expect(markdown).toBe('文字');
+  });
+
+  it('keeps edge spaces inside a link label', () => {
+    // 链接的方括号没有“必须紧挨非空白字符”的限制：`[ b](url)` 解析回来标签就是
+    // ` b`。把空格移到方括号外只会缩小可点击范围，所以 link 保留完整文本。
+    // 用 JSON 构造文档：HTML 解析器会 trim 掉段落首尾的空白，这里要测的是
+    // 序列化器本身，不能让编辑器先把空格吃掉。
+    const link = (text: string): JSONContent => ({
+      type: 'text',
+      text,
+      marks: [{ type: 'link', attrs: { href: 'https://x.com' } }]
+    });
+    expect(markdownOfInline([link(' b')])).toBe('[ b](https://x.com)');
+    expect(markdownOfInline([link('b ')])).toBe('[b ](https://x.com)');
+    expect(markdownOfInline([link(' b ')])).toBe('[ b ](https://x.com)');
+
+    // 段落中间的空白不会被编辑器 trim，可以走完整的“保存再打开”往返。
+    expect(toMarkdown('<p>x<a href="https://x.com"> b </a>y</p>')).toBe('x[ b ](https://x.com)y');
+    expect(markdownToHTML('x[ b ](https://x.com)y')).toBe(
+      '<p>x<a href="https://x.com"> b </a>y</p>'
+    );
+    expect(roundTrip('x[ b ](https://x.com)y')).toBe('x[ b ](https://x.com)y');
+  });
+
+  it('keeps emphasis edge-space handling when the text is also a link', () => {
+    // 链接先包住整段文本（空格留在方括号内），强调再包链接：星号两侧是 `[` 和
+    // `)`，本来就没有空白，结果同时满足两种语法。
+    expect(toMarkdown('<p>x<strong><a href="https://x.com"> b</a></strong></p>')).toBe(
+      'x**[ b](https://x.com)**'
+    );
+    expect(toMarkdown('<p>x<em><a href="https://x.com">b </a></em>y</p>')).toBe(
+      'x*[b ](https://x.com)*y'
+    );
+    expect(roundTrip('x**[ b](https://x.com)**')).toBe('x**[ b](https://x.com)**');
+    expect(roundTrip('x*[b ](https://x.com)*y')).toBe('x*[b ](https://x.com)*y');
+
+    // 没有 link 的强调仍然把边缘空白外移，本任务的改动不回归。
+    expect(toMarkdown('<p>a<strong> b </strong>c</p>')).toBe('a **b** c');
+    expect(toMarkdown('<p>a<em> b </em>c</p>')).toBe('a *b* c');
+    expect(toMarkdown('<p>a<s> b </s>c</p>')).toBe('a ~~b~~ c');
+  });
+
+  it('keeps entity escaping inside a link label', () => {
+    // 链接文本里的字面实体仍要转义（G4）：源码模式一进一出不能被解码成字符。
+    const markdown = 'x[&amp;amp;](https://x.com)y';
+    expect(toMarkdown('<p>x<a href="https://x.com">&amp;amp;</a>y</p>')).toBe(markdown);
+    expect(roundTrip(markdown)).toBe(markdown);
   });
 
   // A bare destination cannot hold whitespace, and can only hold parentheses
@@ -183,6 +292,24 @@ describe('document to markdown', () => {
     expect(toMarkdown(html)).toBe('-\n  - b');
     expect(markdownToHTML('-\n  - b')).toBe('<ul><li><p></p><ul><li>b</li></ul></li></ul>');
     expect(roundTrip('-\n  - b')).toBe('-\n  - b');
+  });
+
+  it('separates a nested list whose first item is empty with a blank line', () => {
+    // 空标记不能打断段落：紧贴父项正文写成 `- a\n  -` 时，`-` 会被读成段落
+    // 的惰性续行、嵌套空项整个丢失。空行后的空标记才能开出一个新的嵌套项。
+    const html = '<ul><li><p>a</p><ul><li><p></p></li></ul></li></ul>';
+    expect(toMarkdown(html)).toBe('- a\n\n  -');
+    expect(markdownToHTML('- a\n\n  -')).toBe('<ul><li>a<ul><li></li></ul></li></ul>');
+    expect(roundTrip('- a\n\n  -')).toBe('- a\n\n  -');
+  });
+
+  it('keeps the items after an empty first nested item', () => {
+    const html = '<ul><li><p>a</p><ul><li><p></p></li><li><p>b</p></li></ul></li></ul>';
+    expect(toMarkdown(html)).toBe('- a\n\n  -\n  - b');
+    expect(markdownToHTML('- a\n\n  -\n  - b')).toBe(
+      '<ul><li>a<ul><li></li><li>b</li></ul></li></ul>'
+    );
+    expect(roundTrip('- a\n\n  -\n  - b')).toBe('- a\n\n  -\n  - b');
   });
 
   it('keeps an image after an empty leading paragraph inside the item', () => {

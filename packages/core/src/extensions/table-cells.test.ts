@@ -85,25 +85,44 @@ describe('table cell background', () => {
     editor.commands.setContent(
       '<table><tbody>' +
         '<tr><td style="background-color: transparent"><p>透明</p></td></tr>' +
-        '<tr><td style="background-color: yellow"><p>命名色</p></td></tr>' +
         '<tr><td style="background-color: rgba(0, 0, 0, 0)"><p>零透明度</p></td></tr>' +
         '</tbody></table>'
     );
 
     const html = editor.getHTML();
     expect(html).toContain('background-color: transparent');
-    expect(html).toContain('background-color: yellow');
+    expect(html).toContain('background-color: rgba(0, 0, 0, 0)');
     expect(html).not.toContain('; color:');
   });
 
-  it('gives an unmeasurable header fill the theme text colour', () => {
+  it('derives white text for a named dark fill', () => {
+    editor.commands.setContent(
+      '<table><tbody><tr><td style="background-color: black"><p>黑</p></td></tr></tbody></table>'
+    );
+
+    const html = editor.getHTML();
+    expect(html).toContain('background-color: black');
+    expect(html).toContain('color: rgb(255, 255, 255)');
+  });
+
+  it('derives dark text for a named light fill instead of white', () => {
+    editor.commands.setContent(
+      '<table><tbody><tr><td style="background-color: yellow"><p>黄</p></td></tr></tbody></table>'
+    );
+
+    const html = editor.getHTML();
+    expect(html).toContain('background-color: yellow');
+    expect(html).toContain('color: rgb(31, 41, 55)');
+  });
+
+  it('gives an unmeasurable header fill a concrete fallback colour', () => {
     editor.commands.setContent(
       '<table><tbody><tr><th style="background-color: transparent"><p>头</p></th></tr></tbody></table>'
     );
 
-    // 表头默认是白字：透明/命名色这类填充无法派生颜色，必须显式回退到
-    // 主题文字色，否则编辑器里就是白底白字。
-    expect(editor.getHTML()).toContain('background-color: transparent; color: var(--ue-text)');
+    // 表头默认是白字：透明这类填充无法派生颜色，必须显式兜底，否则编辑器里
+    // 就是白底白字。兜底不能是 var()——后端 sanitizer 会把它丢掉。
+    expect(editor.getHTML()).toContain('background-color: transparent; color: rgb(28, 27, 31)');
   });
 
   it('leaves an unstyled pasted cell uncoloured', () => {

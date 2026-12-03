@@ -52,9 +52,11 @@ const html = ref('<p>开始写点什么…</p>');
 
 到这里你已经有一个完整的富文本编辑器了：图片、表格、分栏、代码块、Markdown、撤销重做、深浅色主题全都在，**没有配置 AI 也完全可用**。
 
+键盘与输入法也按主流程处理：对话框有焦点陷阱，Esc 关闭后焦点归还触发器；斜杠命令的高亮会自动滚入视野；IME 组合态下的 Enter/Esc 不会误确认或误关面板。`aria-modal`、`role="listbox"` 等语义随组件一起提供。
+
 代码块自带 37 种主流语言的下拉选择和语法高亮，这些解析器不进主包，而是挂载后作为独立 chunk 异步加载；想自己掌控语言集，传 `lowlight` prop 即可。
 
-Markdown 是双向的：工具栏可以切到源码模式直接写 Markdown，粘贴 Markdown 会自动转成富文本，`getMarkdown()` / `setMarkdown()` 随时进出。转换是针对本编辑器 schema 手写的，没有引第三方 Markdown 依赖。
+Markdown 是双向的：工具栏可以切到源码模式直接写 Markdown，粘贴 Markdown 会自动转成富文本，`getMarkdown()` / `setMarkdown()` 随时进出。转换是针对本编辑器 schema 手写的，没有引第三方 Markdown 依赖。常用 HTML 实体（`&amp;`、`&#65;` 等）会解码为对应字符；列表（含跨层嵌套与空列表项）、链接、图片在源码模式来回切换后保持结构，链接文本边缘的空格也不会被挪到链接外。
 
 文档上万字之后记得设 `debounce`。`v-model` 的契约要求每次更新都把整篇文档序列化成 HTML，157 KB 的文档单次约 9.7 ms —— 默认每敲一个字符就付一次，输入会开始发涩。`:debounce="150"` 就够了，代价只是 `v-model` 延后这么久更新；卸载前和进源码模式前都会立刻冲刷，不会丢。详见 [API 参考](./docs/api.md#大文档请设置-debounce)。
 
@@ -87,6 +89,8 @@ const provider = createOpenAIProvider({
 <UltraEditor v-model="html" :ai="{ provider, ghostText: true }" />
 ```
 
+`temperature` 不设置时不会出现在请求体里（交给服务端默认）；需要固定采样，或接入只接受特定参数的模型时，显式传入即可。
+
 > **⚠️ 不要把 API Key 放进浏览器。**
 > 任何人打开 devtools 都能拿走它。生产环境请让 `baseURL` 指向你自己的后端端点，由后端持有密钥转发请求。`apiKey` 选项只是为了本地调试方便。
 
@@ -97,6 +101,8 @@ const provider = createOpenAIProvider({
 | **斜杠命令** | 输入 `/`   | 命令面板，普通块与 AI 动作并列                                                           |
 | **选区气泡** | 选中文字   | 润色 / 翻译 / 总结 / 改写 / 扩写 / 缩写 / 修正语法 / 调整语气 / 自定义指令               |
 | **幽灵补全** | 停止输入后 | 灰色行内建议，`Tab` 接受，`Esc` 忽略（**默认关闭**，因为它会在你没主动要求时消耗 token） |
+
+Vue 组件会自动把 AI 动作接进斜杠面板；直接用 `createUltraKit` 组装 core 时，需要同时提供 `onAI`，否则 AI 分组不显示（宿主可以用 `hasAI` 覆盖这一默认规则）。
 
 生成过程随时可以**停止**、**重试**、**丢弃**。
 
@@ -181,7 +187,7 @@ import '@ultra-editor/core/content.css'; // 只要内容样式，不含编辑器
 ```bash
 pnpm install
 pnpm dev          # 启动 playground（含模拟 AI，无需 API Key）
-pnpm verify       # 格式 + lint + 类型 + 测试（100% 覆盖率闸门）+ 构建 + 产物冒烟
+pnpm verify       # 格式 + lint + 类型 + 测试（100% 覆盖率闸门）+ 构建 + 产物与 playground 冒烟
 ```
 
 ## 包结构

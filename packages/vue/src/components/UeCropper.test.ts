@@ -465,6 +465,34 @@ describe('the crop box', () => {
     expect(geometry()).toMatchObject({ left: '100px', top: '75px' });
   });
 
+  it.each([1, 2])('ignores a drag started with mouse button %i', async (button) => {
+    await open();
+    await decode();
+
+    // 右键菜单和中键滚动都不是拖拽；不校验按键就会跟着指针改裁剪框。
+    handle('se')!.dispatchEvent(
+      new MouseEvent('mousedown', { clientX: 0, clientY: 0, bubbles: true, button })
+    );
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: -100, clientY: -75 }));
+    document.dispatchEvent(new MouseEvent('mouseup'));
+    await nextTick();
+
+    expect(geometry()).toEqual({ left: '0px', top: '0px', width: '400px', height: '300px' });
+  });
+
+  it('keeps a box inside a source image smaller than the minimum crop', async () => {
+    await open();
+    // 20×20 的源图比 24px 的最小裁剪边还小：把手柄往图里推不能把左边推到负数。
+    await decode(20, 20);
+    expect(geometry()).toEqual({ left: '0px', top: '0px', width: '10px', height: '10px' });
+
+    drag(handle('nw'), 10, 10);
+    await nextTick();
+
+    // 整张图就是能裁的全部：origin 留在 0，尺寸不越界。
+    expect(geometry()).toEqual({ left: '0px', top: '0px', width: '10px', height: '10px' });
+  });
+
   it('stops following the pointer once the button is released', async () => {
     await open();
     await decode();
@@ -690,6 +718,22 @@ describe('exporting', () => {
     expect(ctx.rotate).toHaveBeenCalledWith(Math.PI / 2);
     expect(ctx.scale).toHaveBeenCalledWith(-1, 1);
     expect(wrapper.emitted('confirm')).toHaveLength(1);
+  });
+
+  it('exports without a transparent edge from a source smaller than the minimum crop', async () => {
+    await open();
+    await decode(20, 20);
+    drag(handle('nw'), 10, 10);
+    await nextTick();
+
+    footerButton('确定')?.click();
+    await flushPromises();
+
+    // 源矩形一旦越过图片（负坐标或超出 natural），drawImage 就会在结果边缘
+    // 留下透明像素。
+    expect(ctx.drawImage.mock.calls[0]?.slice(1, 5)).toEqual([0, 0, 20, 20]);
+    expect(exported?.width).toBe(20);
+    expect(exported?.height).toBe(20);
   });
 
   it('reports a failed export instead of emitting a broken blob', async () => {

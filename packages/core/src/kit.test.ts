@@ -402,6 +402,44 @@ describe('upload plumbing', () => {
     expect(options.concurrency).toBe(3);
     expect(options.accept).toEqual(['image/']);
   });
+
+  it('passes dynamic limits straight through without evaluating them at build time', () => {
+    const maxSize = vi.fn(() => 128);
+    const concurrency = vi.fn(() => 2);
+    const options = optionsOf<{ maxSize: unknown; concurrency: unknown }>(
+      createUltraKit({ upload: { maxSize, concurrency } }),
+      'imageUpload'
+    );
+
+    // 晚绑定宿主可能要在编辑器创建之后才准备好这两个 getter；构建期求值会在
+    // 宿主还没就绪时抛错。getter 原样交给扩展，由它在每次使用时解析。
+    expect(maxSize).not.toHaveBeenCalled();
+    expect(concurrency).not.toHaveBeenCalled();
+    expect(options.maxSize).toBe(maxSize);
+    expect(options.concurrency).toBe(concurrency);
+  });
+
+  it('does not let a throwing limit getter break editor construction', () => {
+    const broken = () => {
+      throw new Error('not ready');
+    };
+
+    expect(() =>
+      createUltraKit({ upload: { maxSize: broken, concurrency: broken } })
+    ).not.toThrow();
+  });
+
+  it('accepts a fetchImage for source compatibility but never reads it', () => {
+    // 1.x 内不能收窄公开类型：既有调用方传了 `fetchImage` 也必须继续编译。
+    // 它属于 Vue 组件的旋转 / 裁切路径，core kit 不会把它交给任何扩展。
+    const fetchImage = async () => new Blob();
+    const options = optionsOf<Record<string, unknown>>(
+      createUltraKit({ upload: { fetchImage } }),
+      'imageUpload'
+    );
+
+    expect(options).not.toHaveProperty('fetchImage');
+  });
 });
 
 describe('slash palette wiring', () => {
@@ -480,22 +518,48 @@ describe('slash palette wiring', () => {
     expect(slashOptionsOf({ ai: { slash: { render: () => ({}) } } }).hasAI()).toBe(false);
   });
 
-  it('shows the AI group once a provider is configured', () => {
+  // 宿主没接 `onAI` 时，AI 斜杠项点下去只会删掉查询文本，什么也不会发生。
+  // 默认把可见性同时绑在 provider 与 hook 上，避免暴露一个空操作的入口。
+  it('hides the AI group when a provider exists but no host AI hook does', () => {
     expect(
       slashOptionsOf({ ai: { provider: stubProvider, slash: { render: () => ({}) } } }).hasAI()
+    ).toBe(false);
+  });
+
+  it('shows the AI group once a provider and an AI hook are configured', () => {
+    expect(
+      slashOptionsOf({
+        ai: { provider: stubProvider, slash: { render: () => ({}), onAI: () => {} } }
+      }).hasAI()
     ).toBe(true);
   });
 
   it('sees a provider swapped in after the kit was built, because it reads the getter', () => {
     let provider: AIProvider | null = null;
     const options = slashOptionsOf({
-      ai: { provider: () => provider, slash: { render: () => ({}) } }
+      ai: { provider: () => provider, slash: { render: () => ({}), onAI: () => {} } }
     });
 
     expect(options.hasAI()).toBe(false);
 
     provider = stubProvider;
     expect(options.hasAI()).toBe(true);
+  });
+
+  it('lets a host-supplied hasAI override the provider-plus-hook default', () => {
+    expect(
+      slashOptionsOf({
+        ai: { slash: { render: () => ({}), hasAI: () => true } }
+      }).hasAI()
+    ).toBe(true);
+    expect(
+      slashOptionsOf({
+        ai: {
+          provider: stubProvider,
+          slash: { render: () => ({}), onAI: () => {}, hasAI: () => false }
+        }
+      }).hasAI()
+    ).toBe(false);
   });
 });
 

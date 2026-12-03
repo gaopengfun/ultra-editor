@@ -114,6 +114,124 @@ describe('ImageUpload commands', () => {
     expect(onUploadError).not.toHaveBeenCalled();
   });
 
+  it('rejects an unsafe URL from the handler instead of writing it into the document', async () => {
+    upload = vi.fn<UploadHandler>(async () => 'javascript:alert(1)');
+    const editor = makeEditor({ upload: { upload }, onUploadError });
+
+    editor.commands.uploadImages([imageFile()]);
+    await flush();
+
+    expect(editor.getHTML()).not.toContain('<img');
+    expect(editor.getHTML()).not.toContain('javascript:');
+    expect(placeholders(editor)).toBe(0);
+    expect(onUploadError).toHaveBeenCalledWith(expect.objectContaining({ code: 'failed' }));
+  });
+
+  it('reports a batch as failed without placeholders when the size getter throws', async () => {
+    const editor = makeEditor({
+      upload: {
+        upload,
+        maxSize: () => {
+          throw new Error('not ready');
+        }
+      },
+      onUploadError
+    });
+    const before = editor.getHTML();
+
+    editor.commands.uploadImages([imageFile()]);
+    await flush();
+
+    expect(editor.getHTML()).toBe(before);
+    expect(placeholders(editor)).toBe(0);
+    expect(upload).not.toHaveBeenCalled();
+    expect(onUploadError).toHaveBeenCalledWith(expect.objectContaining({ code: 'failed' }));
+  });
+
+  it('reports a batch as failed without placeholders when the concurrency getter throws', async () => {
+    const editor = makeEditor({
+      upload: {
+        upload,
+        concurrency: () => {
+          throw new Error('not ready');
+        }
+      },
+      onUploadError
+    });
+    const before = editor.getHTML();
+
+    editor.commands.uploadImages([imageFile()]);
+    await flush();
+
+    expect(editor.getHTML()).toBe(before);
+    expect(placeholders(editor)).toBe(0);
+    expect(upload).not.toHaveBeenCalled();
+    expect(onUploadError).toHaveBeenCalledWith(expect.objectContaining({ code: 'failed' }));
+  });
+
+  it('still reports an unsupported file when the size getter cannot be read', async () => {
+    const editor = makeEditor({
+      upload: {
+        maxSize: () => {
+          throw new Error('not ready');
+        }
+      },
+      onUploadError
+    });
+
+    editor.commands.uploadImages([new File(['hi'], 'a.txt', { type: 'text/plain' })]);
+    await flush();
+
+    expect(onUploadError).toHaveBeenCalledWith(expect.objectContaining({ code: 'unsupported' }));
+  });
+
+  it('reports completed uploads as failed when the size getter breaks before flush', async () => {
+    const pending = deferred<string>();
+    let calls = 0;
+    const editor = makeEditor({
+      upload: {
+        upload: () => pending.promise,
+        maxSize: () => {
+          // 第一次在 startUploads 里解析成功；落盘前宿主撤回了 getter。异常不能
+          // 抛到 flush 链上，否则同一位置的后一批会永远等不到这一格。
+          if (calls++ > 0) throw new Error('not ready');
+          return 5 * 1024 * 1024;
+        }
+      },
+      onUploadError
+    });
+
+    editor.commands.uploadImages([imageFile()]);
+    await Promise.resolve();
+    editor.setEditable(false);
+    pending.resolve('https://cdn.test/x.png');
+    await flush();
+
+    expect(placeholders(editor)).toBe(0);
+    expect(onUploadError).toHaveBeenCalledWith(expect.objectContaining({ code: 'failed' }));
+  });
+
+  it('re-reads the dynamic size limit for every upload', async () => {
+    let maxSize = 100;
+    const editor = makeEditor({
+      upload: { upload, maxSize: () => maxSize },
+      onUploadError
+    });
+    const file = () => imageFile('a.png', 'image/png', 200);
+
+    editor.commands.uploadImages([file()]);
+    await flush();
+
+    expect(onUploadError).toHaveBeenCalledWith(expect.objectContaining({ code: 'too-large' }));
+    expect(editor.getHTML()).not.toContain('<img');
+
+    maxSize = 1000;
+    editor.commands.uploadImages([file()]);
+    await flush();
+
+    expect(editor.getHTML()).toContain('src="https://cdn.test/a.png"');
+  });
+
   it('keeps edits made earlier in the same chain', async () => {
     const editor = makeEditor({ upload: { upload } });
 

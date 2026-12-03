@@ -3,7 +3,8 @@ root = true
 [*]
 charset = utf-8
 end_of_line = lf
-insert_final_newline = true
+# 不设 insert_final_newline：仓库既有的 dotfile / changeset 多数不以换行结尾，
+# 全局强制只会与现状自相矛盾。
 indent_style = space
 indent_size = 2
 

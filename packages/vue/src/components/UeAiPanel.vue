@@ -41,6 +41,10 @@ async function place() {
   );
 }
 
+// 面板自己没变、只是窗口变小的话 ResizeObserver 不会响应；不补这一手，底栏
+// 按钮会被留在视口外。
+const onResize = () => void place();
+
 watch(
   () => [state.value.open, state.value.anchor.x, state.value.anchor.y],
   () => {
@@ -93,9 +97,11 @@ watch(
       lastFocused = document.activeElement as HTMLElement | null;
       push(OVERLAY_ID);
       window.addEventListener('keydown', onKey, true);
+      window.addEventListener('resize', onResize);
     } else {
       pop(OVERLAY_ID);
       window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', onResize);
       lastFocused?.focus?.();
       lastFocused = null;
     }
@@ -118,6 +124,7 @@ watch(
 onBeforeUnmount(() => {
   pop(OVERLAY_ID);
   window.removeEventListener('keydown', onKey, true);
+  window.removeEventListener('resize', onResize);
   lastFocused?.focus?.();
 });
 

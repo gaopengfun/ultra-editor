@@ -203,6 +203,24 @@ describe('cell colour', () => {
     expect(panel()?.style.top).toBe('294px');
   });
 
+  // 颜色行同时是面板的「触发器」：第二次点击若只是重新置 true，面板永远收不
+  // 起来（外部点击又把它当「内部」而豁免），用户只能靠 Escape 脱身。
+  it('closes the palette when the colour row is clicked a second time', async () => {
+    await mountMenu();
+    const row = stubGeometry();
+
+    row.click();
+    await nextTick();
+    expect(panel()).not.toBeNull();
+    expect(row.getAttribute('aria-expanded')).toBe('true');
+
+    row.click();
+    await nextTick();
+
+    expect(panel()).toBeNull();
+    expect(row.getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('opens the palette from the keyboard as well as the pointer', async () => {
     await mountMenu();
     const row = stubGeometry();

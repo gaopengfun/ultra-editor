@@ -200,6 +200,80 @@ describe('inline markdown safety', () => {
   });
 });
 
+describe('inline markdown entities', () => {
+  it('decodes the legacy uppercase named entities', () => {
+    // HTML5 只给这几个常用实体保留了大写别名；混合大小写不算。
+    expect(inlineToHTML('&AMP; &LT; &GT; &QUOT; &COPY; &REG;')).toBe('&amp; &lt; &gt; &quot; © ®');
+    expect(inlineToHTML('&Amp;')).toBe('&amp;Amp;');
+  });
+
+  it('decodes named entities', () => {
+    // 输出仍是转义后的 HTML：`&amp;` 显示成 `&`，与旧行为（显示字面 `&amp;`）的区别
+    // 在于这里只有一层转义。
+    expect(inlineToHTML('a &amp; b')).toBe('a &amp; b');
+    expect(inlineToHTML('&lt;tag&gt;')).toBe('&lt;tag&gt;');
+    expect(inlineToHTML('&quot;x&quot;')).toBe('&quot;x&quot;');
+    expect(inlineToHTML('&copy; &reg; &trade;')).toBe('© ® ™');
+    expect(inlineToHTML('&hellip; &mdash; &ndash;')).toBe('… — –');
+    expect(inlineToHTML('&laquo;x&raquo;')).toBe('«x»');
+    expect(inlineToHTML('&nbsp;')).toBe(' ');
+  });
+
+  it('decodes decimal and hexadecimal numeric entities', () => {
+    expect(inlineToHTML('&#65;&#66;')).toBe('AB');
+    expect(inlineToHTML('&#x41;&#X42;')).toBe('AB');
+    expect(inlineToHTML('&#20320;')).toBe('你');
+  });
+
+  it('keeps unknown or unterminated references literal', () => {
+    expect(inlineToHTML('&foo;')).toBe('&amp;foo;');
+    expect(inlineToHTML('&amp')).toBe('&amp;amp');
+  });
+
+  it('replaces an out-of-range code point with U+FFFD', () => {
+    expect(inlineToHTML('&#0;')).toBe('�');
+    expect(inlineToHTML('&#xD800;')).toBe('�');
+    expect(inlineToHTML('&#x110000;')).toBe('�');
+  });
+
+  it('decodes exactly once', () => {
+    // `&amp;lt;` 的显示结果是字面 `&lt;`，不能再解一层变成 `<`。
+    expect(inlineToHTML('&amp;lt;')).toBe('&amp;lt;');
+    expect(inlineToHTML('&amp;amp;')).toBe('&amp;amp;');
+  });
+
+  it('leaves a decoded angle bracket as text, never a tag', () => {
+    const html = inlineToHTML('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).toBe('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).not.toContain('<script>');
+  });
+
+  it('does not decode inside a code span', () => {
+    // 代码段先被冻结，实体按 CommonMark 保持原样（最终 HTML 里 `&amp;` 是字面文本）。
+    expect(inlineToHTML('`&amp;`')).toBe('<code>&amp;amp;</code>');
+  });
+
+  it('decodes a link label but leaves the URL alone', () => {
+    expect(inlineToHTML('[a &amp; b](https://x.com)')).toBe(
+      '<a href="https://x.com">a &amp; b</a>'
+    );
+    expect(inlineToHTML('![a &amp; b](/a.png)')).toBe('<img src="/a.png" alt="a &amp; b">');
+  });
+
+  it('does not let a numeric entity introduce Markdown syntax', () => {
+    // 解出来的 `*` 是文本，不参与强调配对——实体解码发生在强调之后的效果。
+    expect(inlineToHTML('&#42;x&#42;')).toBe('*x*');
+  });
+
+  it('decodes the source entity once, matching the literal character', () => {
+    // Markdown 源文本里的 `&amp;` 按 CommonMark 解码成 `&`，与直接写 `&` 等价；
+    // 字面实体文本（用户就是要看到 `&amp;` 五个字符）的往返护栏在
+    // serialize.test.ts 的全链路用例里。
+    expect(inlineToHTML('a &amp; b')).toBe(inlineToHTML('a & b'));
+    expect(inlineToHTML('&#38;')).toBe('&amp;');
+  });
+});
+
 describe('block markdown', () => {
   it('converts headings at every level', () => {
     expect(markdownToHTML('# a\n\n###### f')).toBe('<h1>a</h1><h6>f</h6>');
@@ -257,6 +331,19 @@ describe('block markdown', () => {
     expect(markdownToHTML('> a\n2. b')).toBe('<blockquote><p>a\n2. b</p></blockquote>');
   });
 
+  it('bare markers cannot interrupt a paragraph', () => {
+    // CommonMark 要求打断段落的列表首项非空，否则空标记会被当成正文吃掉，
+    // 一段普通文字后面多出一个 `-` 或 `1.` 就会凭空拆出列表。
+    expect(markdownToHTML('正文\n-')).toBe('<p>正文\n-</p>');
+    expect(markdownToHTML('正文\n*')).toBe('<p>正文\n*</p>');
+    expect(markdownToHTML('正文\n+')).toBe('<p>正文\n+</p>');
+    // 标记后只有空白也是空项，同样不能打断段落。
+    expect(markdownToHTML('正文\n- ')).toBe('<p>正文\n-</p>');
+    expect(markdownToHTML('正文\n1.')).toBe('<p>正文\n1.</p>');
+    // 引用里的惰性续行同理：空标记不结束引用。
+    expect(markdownToHTML('> a\n*')).toBe('<blockquote><p>a\n*</p></blockquote>');
+  });
+
   it('keeps a numbered line that cannot interrupt as part of the sentence', () => {
     // CommonMark only lets an ordered list interrupt a paragraph when it starts at
     // 1. Without that rule a wrapped line beginning with a number loses the number
@@ -297,7 +384,9 @@ describe('block markdown', () => {
   it('converts bullet and ordered lists', () => {
     expect(markdownToHTML('- a\n- b')).toBe('<ul><li>a</li><li>b</li></ul>');
     expect(markdownToHTML('1. a\n2. b')).toBe('<ol><li>a</li><li>b</li></ol>');
-    expect(markdownToHTML('* a\n+ b')).toBe('<ul><li>a</li><li>b</li></ul>');
+    // 更换 bullet 字符就算另一个列表：CommonMark 只在标记字符相同时认定
+    // 同一个列表（`-`/`*`/`+` 是三种不同类型的标记）。
+    expect(markdownToHTML('* a\n+ b')).toBe('<ul><li>a</li></ul><ul><li>b</li></ul>');
   });
 
   it('nests a list under the item it is indented beneath', () => {
@@ -336,6 +425,31 @@ describe('block markdown', () => {
     // 在源码上无法区分。这里锁定优先保住编辑器自身往返的语义。
     expect(markdownToHTML('-\n  text')).toBe('<ul><li><p></p><p>text</p></li></ul>');
     expect(markdownToHTML('-\n\n  text')).toBe('<ul><li><p></p><p>text</p></li></ul>');
+  });
+
+  it('空行后同层标记接回外层列表，不拆成两个列表', () => {
+    // 空行只结束内层那个段落，外层的 run 仍然开放：`- c` 是外层列表的第二个
+    // 项，而不是一个新列表。序列化器写出的外层松散列表正是这个形状。
+    expect(markdownToHTML('- a\n  - b\n\n- c')).toBe(
+      '<ul><li>a<ul><li>b</li></ul></li><li>c</li></ul>'
+    );
+    // 有序列表同理：编号从外层 run 继续，而不是另起一个 start="2" 的列表。
+    expect(markdownToHTML('1. a\n\n   - b\n\n2. c')).toBe(
+      '<ol><li>a<ul><li>b</li></ul></li><li>c</li></ol>'
+    );
+    // 空行后回到同层的项与之前更深的项交错时，内容不丢、顺序不变。
+    expect(markdownToHTML('- a\n  - b\n    - x\n\n- c\n  - d')).toBe(
+      '<ul><li>a<ul><li>b<ul><li>x</li></ul></li></ul></li><li>c<ul><li>d</li></ul></li></ul>'
+    );
+    // 接回外层 run 的也可能是一个空标记项。
+    expect(markdownToHTML('- a\n\n-')).toBe('<ul><li>a</li><li></li></ul>');
+  });
+
+  it('空行后换标记字符或分隔符仍拆成两个列表', () => {
+    // 同一列表要求标记字符一致；`-` 与 `*` 是两个列表，空行不会把它们粘起来。
+    expect(markdownToHTML('- a\n\n* b')).toBe('<ul><li>a</li></ul><ul><li>b</li></ul>');
+    // 有序列表的判据是分隔符：`.` 与 `)` 不同即两个列表，第二段从 2 开始。
+    expect(markdownToHTML('1. a\n\n2) b')).toBe('<ol><li>a</li></ol><ol start="2"><li>b</li></ol>');
   });
 
   it('starts a new list when a blank line returns to an outer level', () => {
@@ -452,6 +566,30 @@ describe('block markdown', () => {
     }
   });
 
+  it('随机跨层空行列表：每个源 token 恰好出现一次且顺序不变', () => {
+    // 空行后的标记可能接回任意一个仍开放的层，也可能因标记类型不同而另起
+    // 列表。无论走哪条路径，源 token 都不能丢、不能乱序、不能重复。
+    let seed = 0x51ed27a;
+    const random = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+
+    for (let round = 0; round < 200; round += 1) {
+      const count = 1 + Math.floor(random() * 24);
+      const lines: string[] = [];
+      for (let index = 0; index < count; index += 1) {
+        // 空行有时落在更深项之后，下一条同层标记就必须接回外层 run。
+        if (index > 0 && random() < 0.4) lines.push('');
+        const indent = ' '.repeat(Math.floor(random() * 4) * 2);
+        lines.push(`${indent}${random() < 0.5 ? '-' : '1.'} x${index}`);
+      }
+      const html = markdownToHTML(lines.join('\n'));
+      const tokens = Array.from(html.matchAll(/x(\d+)/g), (match) => Number(match[1]));
+      expect(tokens).toEqual(Array.from({ length: count }, (_unused, index) => index));
+    }
+  });
+
   it('keeps an item that dedents below the level the run started at', () => {
     expect(markdownToHTML('  - deep\n- shallow')).toBe(
       '<ul><li>deep</li></ul><ul><li>shallow</li></ul>'
@@ -505,6 +643,8 @@ describe('block markdown', () => {
   });
 
   it('reads a bare list marker as an empty item', () => {
+    // 块起始处没有段落可打断，空标记仍然是一个合法的空列表项。
+    expect(markdownToHTML('-')).toBe('<ul><li></li></ul>');
     expect(markdownToHTML('-\n- 有字')).toBe('<ul><li></li><li>有字</li></ul>');
     expect(markdownToHTML('1. 一\n2.\n3. 三')).toBe('<ol><li>一</li><li></li><li>三</li></ol>');
   });
@@ -556,6 +696,21 @@ describe('block markdown', () => {
     );
   });
 
+  it('空行后的缩进段落归内容列不超出它的最近一项', () => {
+    // 归属按“内容列”而不是“当前仍开放的层”判断：`101. c` 关闭了更深的层，
+    // 但 4 格缩进的段落仍然落在内容列为 4 的 b 里。用层级栈直接替代会把它
+    // 错挂到 c 上，所以归属查询必须保留缩进比较。
+    expect(markdownToHTML('100. a\n  - b\n101. c\n\n    para')).toBe(
+      '<ol start="100"><li>a<ul><li>b<p>para</p></li></ul></li><li>c</li></ol>'
+    );
+  });
+
+  it('没有内容列匹配时缩进段落归最后一项', () => {
+    // 唯一项的内容列是 5（`100. `），3 格缩进小于它；此时没有可匹配的项，
+    // 段落仍归最后一项，而不是丢掉。
+    expect(markdownToHTML('100. a\n\n   para')).toBe('<ol start="100"><li>a<p>para</p></li></ol>');
+  });
+
   it('非空行惰性续行归最内层项', () => {
     expect(markdownToHTML('- a\n  - b\n  hello')).toBe(
       '<ul><li>a<ul><li>b\nhello</li></ul></li></ul>'
@@ -597,6 +752,24 @@ describe('block markdown', () => {
     expect(large / small).toBeLessThanOrEqual(32);
   });
 
+  it('scans a long blank-separated nested list in linear time', () => {
+    // 每项后面跟一个回到外层的缩进段落。归属查询要跳过此前所有更深项的
+    // 缩进；旧实现对每次查询反向扫 `items`，项数翻倍耗时成四倍增长。
+    const sample = (items: number) =>
+      '- root\n' +
+      Array.from(
+        { length: items },
+        (_unused, index) => `  - item ${index}\n\n  para ${index}`
+      ).join('\n');
+
+    markdownToHTML(sample(200)); // 预热，别让首次调用的解析开销压到小样本上
+    const small = fastestParse(sample(1000));
+    const large = fastestParse(sample(8000));
+
+    // 8 倍输入、线性实现约 8 倍；二次方会到 64 倍。阈值留足 CI 抖动余量。
+    expect(large / small).toBeLessThanOrEqual(12);
+  });
+
   it('scans a long alternating same-level list in linear time', () => {
     // 纯同层类型交替（没有更深子项），同样不能退回按 run 长度回溯。
     const sample = (items: number) =>
@@ -610,7 +783,9 @@ describe('block markdown', () => {
     const small = fastestParse(sample(1000));
     const large = fastestParse(sample(16000));
 
-    expect(large / small).toBeLessThanOrEqual(32);
+    // 16 倍输入，线性实现约 16 倍，二次方会到 256 倍。阈值 40 是防抖动的
+    // 余量（慢机器实测偶发 33 倍），不是性能目标。
+    expect(large / small).toBeLessThanOrEqual(40);
   });
 
   it('scans unmatched emphasis delimiters in linear time', () => {

@@ -30,7 +30,12 @@ export {
   type ImageTransform,
   type ImageProcessingLimits
 } from './utils/image';
-export type { LowlightInstance, UltraKitAIOptions, UltraKitOptions } from './kit-base';
+export type {
+  KitUploadOptions,
+  LowlightInstance,
+  UltraKitAIOptions,
+  UltraKitOptions
+} from './kit-base';
 
 /** Lean preset with no bundled languages; pass a custom lowlight to add only what you use. */
 export function createLeanUltraKit(options: UltraKitOptions = {}) {
