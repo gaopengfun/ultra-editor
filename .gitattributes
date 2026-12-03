@@ -1,4 +1,3 @@
-# Text files are stored and checked out with LF on every platform. This is the
-# authoritative layer: it overrides core.autocrlf and keeps Prettier's
-# `endOfLine: lf` default from fighting Windows checkouts.
+# 文本文件在所有平台上都以 LF 存储与检出。这是权威的一层：它覆盖
+# core.autocrlf，避免 Prettier 的 `endOfLine: lf` 默认值与 Windows 检出互相打架。
 * text=auto eol=lf
