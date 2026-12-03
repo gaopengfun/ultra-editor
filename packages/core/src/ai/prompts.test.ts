@@ -97,6 +97,18 @@ describe('promptFor', () => {
 
     expect(userFor(unknown)).toBe(userFor({ task: 'custom', text: 'hi' }));
   });
+
+  it('falls back to custom for prototype-chain keys instead of calling into Object.prototype', () => {
+    // 直接下标会命中 `Object.prototype` 上的同名属性：`constructor` 被当成
+    // 模板函数调用后 user 不再是字符串。
+    for (const task of ['constructor', 'toString', 'hasOwnProperty', '__proto__']) {
+      const unknown = { task, text: 'hi' } as unknown as AIRequest;
+      const user = userFor(unknown);
+
+      expect(typeof user).toBe('string');
+      expect(user).toBe(userFor({ task: 'custom', text: 'hi' }));
+    }
+  });
 });
 
 describe('SELECTION_TASKS', () => {

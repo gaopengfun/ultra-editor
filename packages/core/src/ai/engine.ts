@@ -12,6 +12,22 @@ export function isAbortError(error: unknown): boolean {
   return error instanceof Error && (error.name === 'AbortError' || error.message === 'ai-aborted');
 }
 
+/**
+ * 调用宿主传入的 handler。
+ *
+ * handler 是调用方的代码，它抛错属于宿主的缺陷，与 provider 这次生成的结果
+ * 无关。若异常穿出去，外层的 catch 会把它当成 provider 失败：一次成功生成
+ * 的 done 变成 reject、onDone 抛错会再触发 onError、中断分支里 onAbort 抛错
+ * 还会被 catch 重新走一遍并调用第二次。这里吞掉，保住 provider 的结果语义。
+ */
+function emit(handler: () => void): void {
+  try {
+    handler();
+  } catch {
+    // 没有上报渠道，也不能反噬生成流程——宿主的错误该由宿主自己修。
+  }
+}
+
 export interface AIRun {
   /** Resolves with the full text; rejects only on a real failure, never on abort. */
   readonly done: Promise<string>;
@@ -43,27 +59,27 @@ export function runAITask(
         if (controller.signal.aborted) break;
         if (!chunk) continue;
         text += chunk;
-        handlers.onChunk?.(chunk, text);
+        emit(() => handlers.onChunk?.(chunk, text));
       }
 
       if (controller.signal.aborted) {
         status = 'aborted';
-        handlers.onAbort?.(text);
+        emit(() => handlers.onAbort?.(text));
         return text;
       }
 
       status = 'done';
-      handlers.onDone?.(text);
+      emit(() => handlers.onDone?.(text));
       return text;
     } catch (error) {
       if (isAbortError(error) || controller.signal.aborted) {
         status = 'aborted';
-        handlers.onAbort?.(text);
+        emit(() => handlers.onAbort?.(text));
         return text;
       }
       status = 'error';
       const failure = error instanceof Error ? error : new Error(String(error));
-      handlers.onError?.(failure);
+      emit(() => handlers.onError?.(failure));
       throw failure;
     }
   })();

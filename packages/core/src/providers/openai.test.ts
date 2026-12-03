@@ -131,6 +131,25 @@ describe('createOpenAIProvider', () => {
     );
   });
 
+  it('sends temperature only when the host sets one', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const fetch = ((_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(init.body as string));
+      return Promise.resolve(sseResponse(DONE));
+    }) as unknown as typeof globalThis.fetch;
+
+    await collect(createOpenAIProvider({ fetch }).stream(request, signal()));
+    await collect(createOpenAIProvider({ fetch, temperature: 0.1 }).stream(request, signal()));
+    await collect(
+      createOpenAIProvider({ fetch, temperature: undefined }).stream(request, signal())
+    );
+
+    // 不设温度时交给服务端默认，而不是替调用方发明一个 0.7。
+    expect(bodies[0]).not.toHaveProperty('temperature');
+    expect(bodies[1].temperature).toBe(0.1);
+    expect(bodies[2]).not.toHaveProperty('temperature');
+  });
+
   it('sends max_tokens only when a cap is configured', async () => {
     const bodies: Array<Record<string, unknown>> = [];
     const fetch = ((_url: string, init: RequestInit) => {

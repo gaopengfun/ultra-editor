@@ -84,9 +84,9 @@ export async function* readSSE(response: Response, signal: AbortSignal): AsyncGe
   }
 }
 
-export async function assertOk(response: Response): Promise<void> {
+export async function assertOk(response: Response, signal?: AbortSignal): Promise<void> {
   if (response.ok) return;
-  const detail = await readErrorDetail(response);
+  const detail = await readErrorDetail(response, signal);
   throw new Error(`ai-request-failed: ${response.status} ${detail}`);
 }
 
@@ -95,19 +95,25 @@ export async function assertOk(response: Response): Promise<void> {
  * JSON，`readSSE` 在其中找不到任何 `data:` 事件，生成结果就会静默为空、看起来
  * 像成功。这里要失败得明确，并复用 `assertOk` 那套带长度上限的 body 详情。
  */
-export async function assertEventStream(response: Response): Promise<void> {
+export async function assertEventStream(response: Response, signal?: AbortSignal): Promise<void> {
   const contentType = response.headers.get('content-type');
   // 媒体类型大小写不敏感：网关完全可能回 `Text/Event-Stream`，按原样比较
   // 会把一份真正的事件流当成 JSON 拒掉。
   if (contentType?.toLowerCase().includes('text/event-stream')) return;
-  const detail = await readErrorDetail(response);
+  const detail = await readErrorDetail(response, signal);
   throw new Error(`ai-non-streaming-response: ${detail}`);
 }
 
-async function readErrorDetail(response: Response): Promise<string> {
+async function readErrorDetail(response: Response, signal?: AbortSignal): Promise<string> {
+  // 用户已经中断，错误体读不读都不影响结论；继续等只会把一个卡住的连接
+  // 拖成一次假的超时。
+  if (signal?.aborted) return '';
   if (!response.body) return '';
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
+  const cancel = () => void reader.cancel().catch(() => {});
+  // 中断时取消 reader，挂起的 read 会以 done 收尾，循环自然退出。
+  signal?.addEventListener('abort', cancel, { once: true });
   let detail = '';
   let done = false;
 
@@ -129,6 +135,7 @@ async function readErrorDetail(response: Response): Promise<string> {
   } catch {
     // The status is still useful when an error body itself cannot be read.
   } finally {
+    signal?.removeEventListener('abort', cancel);
     if (!done) await reader.cancel().catch(() => {});
     reader.releaseLock();
   }

@@ -67,8 +67,8 @@ export function createAnthropicProvider(options: AnthropicProviderOptions = {}):
         })
       });
 
-      await assertOk(response);
-      await assertEventStream(response);
+      await assertOk(response, signal);
+      await assertEventStream(response, signal);
 
       for await (const payload of readSSE(response, signal)) {
         let event: AnthropicEvent;

@@ -159,6 +159,65 @@ describe('runAITask', () => {
     await expect(run.done).rejects.toThrow('boom');
     expect(run.status).toBe('error');
   });
+
+  it('isolates a throwing onChunk so a successful run stays successful', async () => {
+    const onChunk = vi.fn(() => {
+      throw new Error('host-bug');
+    });
+    const onDone = vi.fn();
+    const onError = vi.fn();
+
+    const run = runAITask(provider(['a', 'b']), request, { onChunk, onDone, onError });
+
+    await expect(run.done).resolves.toBe('ab');
+    expect(run.status).toBe('done');
+    // 一次 handler 抛错不能截断后续 chunk。
+    expect(onChunk).toHaveBeenCalledTimes(2);
+    expect(onDone).toHaveBeenCalledWith('ab');
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('isolates a throwing onDone so the run still reports success', async () => {
+    const onError = vi.fn();
+    const run = runAITask(provider(['a']), request, {
+      onDone: () => {
+        throw new Error('host-bug');
+      },
+      onError
+    });
+
+    await expect(run.done).resolves.toBe('a');
+    expect(run.status).toBe('done');
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('isolates a throwing onAbort: it fires once and the run still resolves', async () => {
+    const onAbort = vi.fn(() => {
+      throw new Error('host-bug');
+    });
+    const onError = vi.fn();
+
+    const run = runAITask(provider(['a', 'b', 'c', 'd'], 10), request, { onAbort, onError });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    run.abort();
+
+    await expect(run.done).resolves.toBe(run.text);
+    expect(run.status).toBe('aborted');
+    // 旧实现会让异常落回 catch、再走一遍中断分支，把 onAbort 调两次。
+    expect(onAbort).toHaveBeenCalledTimes(1);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('isolates a throwing onError: the run still rejects with the provider failure', async () => {
+    const run = runAITask(dying([], new Error('boom')), request, {
+      onError: () => {
+        throw new Error('host-bug');
+      }
+    });
+
+    await expect(run.done).rejects.toThrow('boom');
+    expect(run.status).toBe('error');
+  });
 });
 
 describe('isAbortError', () => {

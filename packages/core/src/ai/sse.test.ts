@@ -308,6 +308,95 @@ describe('assertEventStream', () => {
   });
 });
 
+describe('abortable error-body reads', () => {
+  it('does not touch the body when the signal is already aborted', async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('detail'));
+        controller.close();
+      },
+      cancel() {
+        cancelled = true;
+      }
+    });
+    const response = { ok: false, status: 429, body } as unknown as Response;
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(assertOk(response, controller.signal)).rejects.toThrow(
+      /^ai-request-failed: 429 $/
+    );
+    expect(cancelled).toBe(false);
+  });
+
+  it('stops reading an error body when the signal aborts mid-read', async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('part'));
+        // 不关闭：没有 abort 的话读取永远等下去。
+      },
+      cancel() {
+        cancelled = true;
+      }
+    });
+    const response = { ok: false, status: 500, body } as unknown as Response;
+    const controller = new AbortController();
+
+    const pending = assertOk(response, controller.signal);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    controller.abort();
+
+    await expect(pending).rejects.toThrow('ai-request-failed: 500 part');
+    expect(cancelled).toBe(true);
+  });
+
+  it('stops reading a non-streaming body when the signal aborts mid-read', async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('not-a-stream'));
+      },
+      cancel() {
+        cancelled = true;
+      }
+    });
+    const response = {
+      headers: new Headers({ 'content-type': 'application/json' }),
+      body
+    } as unknown as Response;
+    const controller = new AbortController();
+
+    const pending = assertEventStream(response, controller.signal);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    controller.abort();
+
+    await expect(pending).rejects.toThrow('ai-non-streaming-response: not-a-stream');
+    expect(cancelled).toBe(true);
+  });
+
+  it('swallows a body that fails to cancel on abort', async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('part'));
+      },
+      cancel() {
+        throw new Error('cancel-failed');
+      }
+    });
+    const response = { ok: false, status: 500, body } as unknown as Response;
+    const controller = new AbortController();
+
+    const pending = assertOk(response, controller.signal);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    controller.abort();
+
+    // 关不掉 body 不是调用方的问题，也不能变成未处理的 rejection。
+    await expect(pending).rejects.toThrow('ai-request-failed: 500 part');
+  });
+});
+
 describe('assertOk', () => {
   it('resolves for an ok response', async () => {
     await expect(assertOk({ ok: true } as Response)).resolves.toBeUndefined();
