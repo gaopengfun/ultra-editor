@@ -30,16 +30,16 @@
   },
   "devDependencies": {
     "@changesets/cli": "^2.31.1",
-    "@types/node": "^25.9.5",
-    "@vitejs/plugin-vue": "^6.0.8",
-    "@vitest/coverage-v8": "^4.1.10",
-    "@vue/test-utils": "^2.4.11",
+    "@types/node": "^25.9.12",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "@vitest/coverage-v8": "^4.1.12",
+    "@vue/test-utils": "^2.6.0",
     "jsdom": "^28.1.0",
     "oxlint": "~1.69.0",
     "prettier": "3.8.4",
     "typescript": "~6.0.3",
-    "vite": "^8.2.1",
-    "vitest": "^4.1.10",
-    "vue-tsc": "^3.3.9"
+    "vite": "^8.4.1",
+    "vitest": "^4.1.12",
+    "vue-tsc": "^3.4.1"
   }
 }
