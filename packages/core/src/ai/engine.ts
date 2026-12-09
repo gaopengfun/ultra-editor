@@ -29,7 +29,12 @@ function emit(handler: () => void): void {
 }
 
 export interface AIRun {
-  /** Resolves with the full text; rejects only on a real failure, never on abort. */
+  /**
+   * Resolves with the full text; rejects only on a real failure, never on abort.
+   *
+   * 只传 `handlers`、不读取 `done` 的调用方仍必须处理 rejection（`void done.catch(() => {})`）：
+   * `onError` 只是上报渠道，并不会替 `done` 挂 handler。
+   */
   readonly done: Promise<string>;
   /** Text accumulated so far. Safe to read mid-stream. */
   readonly text: string;
