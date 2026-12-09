@@ -1,4 +1,4 @@
-import { nextTick, onBeforeUnmount, ref, watch, type Ref } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue';
 import { isTop, pop, push } from './useOverlayStack';
 
 export interface FloatingAnchor {
@@ -130,6 +130,14 @@ export function useFloating(
     window.removeEventListener('resize', close);
     window.removeEventListener('scroll', onScroll, true);
   }
+
+  // 初次挂载就可见（宿主预开菜单）时 watcher 不会触发——值没有变化——所以
+  // onMounted 要补一次定位与绑定，否则浮层既不会摆位也收不到 Escape。
+  onMounted(() => {
+    if (!visible.value) return;
+    void place();
+    bind();
+  });
 
   watch(visible, (open) => {
     if (open) {

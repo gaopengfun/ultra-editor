@@ -27,9 +27,10 @@ function mountFloating(
     element?: HTMLElement | null;
     closeOnScroll?: boolean;
     inside?: () => Element | null;
+    initiallyVisible?: boolean;
   } = {}
 ) {
-  const visible = ref(false);
+  const visible = ref(options.initiallyVisible ?? false);
   const anchor = ref<FloatingAnchor>({ x: 0, y: 0 });
   const close = vi.fn();
   let floating!: ReturnType<typeof useFloating>;
@@ -186,6 +187,20 @@ describe('useFloating', () => {
 
     press(window, 'Escape');
     expect(floating.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('binds and places when it mounts already visible', async () => {
+    // watcher 只在 visible 变化时触发；宿主预开菜单（初次挂载即 visible）时
+    // 不补一次，监听和定位都不会发生。
+    const floating = mountFloating({ initiallyVisible: true });
+    await settle();
+
+    expect(floating.position.value).toEqual({ left: 8, top: 8 });
+
+    press(window, 'Escape');
+    expect(floating.close).toHaveBeenCalledTimes(1);
+
+    floating.wrapper.unmount();
   });
 
   it('yields Escape to a newer overlay instead of closing underneath it', async () => {
