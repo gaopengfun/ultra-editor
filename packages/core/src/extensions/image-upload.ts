@@ -496,7 +496,11 @@ async function finishUpload(
   const { file, id } = entry;
   let url: string | null = null;
   try {
-    url = await options.upload(file, file.name);
+    const result: unknown = await options.upload(file, file.name);
+    // 宿主常写 `data?.url`：字段缺失时 resolve 的是 undefined，接口报错时可能是
+    // 空串。两者都不是可插入的地址，统一按失败处理，否则会插出 `<img src="">`
+    // 或把图片静默丢掉。
+    url = typeof result === 'string' && result.trim() ? result : null;
   } catch {
     // Reported after the destroyed-view guard below.
   }
@@ -504,7 +508,7 @@ async function finishUpload(
   // 上传回调返回的 URL 也是宿主代码产物，和粘贴进来的 HTML 一样不可信：
   // `javascript:` 或 `data:text/html` 的 src 会原样写进节点属性。按失败处理，
   // 占位符由 flush 统一清掉，不留下半个节点。
-  if (url != null && !isSafeImageUrl(url)) url = null;
+  if (url !== null && !isSafeImageUrl(url)) url = null;
 
   if (view.isDestroyed) return;
   if (url === null) {
