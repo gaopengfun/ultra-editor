@@ -611,13 +611,60 @@ describe('AI menu', () => {
     press(aiButton());
     await nextTick();
 
-    // Opening the menu takes focus off the document; the bubble must not vanish
-    // out from under the menu the author is reading.
-    editor.view.dom.blur();
+    // 键盘用户 Tab 进菜单：焦点落在气泡内部，气泡不能从菜单底下消失。
+    menuItems()[0]?.focus();
     await nextTick();
 
     expect(bubble()).not.toBeNull();
     expect(menuItems()).not.toHaveLength(0);
+  });
+
+  it('keeps the menu while focus moves between its items', async () => {
+    wrapper.unmount();
+    editor.destroy();
+    mountBubble({ hasAI: true });
+    await select(1, 3);
+
+    press(aiButton());
+    await nextTick();
+
+    menuItems()[0]?.focus();
+    menuItems()[1]?.focus();
+    await nextTick();
+
+    expect(menuItems()).not.toHaveLength(0);
+  });
+
+  it('closes the menu and bubble when focus leaves it', async () => {
+    wrapper.unmount();
+    editor.destroy();
+    mountBubble({ hasAI: true });
+    await select(1, 3);
+
+    press(aiButton());
+    await nextTick();
+    menuItems()[0]?.focus();
+
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    outside.focus();
+    await nextTick();
+
+    expect(bubble()).toBeNull();
+  });
+
+  it('keeps the bubble when the editor regains focus before the deferred check', async () => {
+    wrapper.unmount();
+    editor.destroy();
+    mountBubble({ hasAI: true });
+    await select(1, 3);
+
+    // blur 后延迟到下一个 tick 才判断焦点落点；期间回到编辑器就不该收。
+    editor.view.dom.blur();
+    editor.view.dom.focus();
+    await nextTick();
+
+    expect(bubble()).not.toBeNull();
   });
 });
 

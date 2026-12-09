@@ -214,6 +214,30 @@ const onOutside = (event: MouseEvent) => {
   }
 };
 
+/** 收起气泡与 AI 子菜单。 */
+const dismiss = () => {
+  menuOpen.value = false;
+  visible.value = false;
+};
+
+/**
+ * 编辑器失焦后，焦点可能正要进入气泡自身（键盘 Tab）。等焦点落定再判断：
+ * 落在气泡内部就保留，否则收起——否则 Tab 到别处后子菜单会一直挂在屏幕上。
+ */
+const onEditorBlur = () => {
+  void nextTick(() => {
+    if (props.editor.view.hasFocus()) return;
+    if (root.value?.contains(document.activeElement)) return;
+    dismiss();
+  });
+};
+
+/** 焦点从气泡内部移到外部（Tab 走、点到别处）时收起。 */
+const onFocusOut = (event: FocusEvent) => {
+  if (root.value?.contains(event.relatedTarget as Node | null)) return;
+  dismiss();
+};
+
 // 气泡是 `position: fixed`，锚定在视口坐标上；但滚动编辑器或页面不会产生
 // 事务——没有这段逻辑，它会一直停在选区原先的坐标处。
 const onViewportChange = () => update();
@@ -237,12 +261,12 @@ watch(visible, (value) => {
 // forces layout.
 onMounted(() => {
   props.editor.on('transaction', update);
-  props.editor.on('blur', update);
+  props.editor.on('blur', onEditorBlur);
 });
 
 onBeforeUnmount(() => {
   props.editor.off('transaction', update);
-  props.editor.off('blur', update);
+  props.editor.off('blur', onEditorBlur);
   window.removeEventListener('mousedown', onOutside, true);
   window.removeEventListener('scroll', onViewportChange, true);
   window.removeEventListener('resize', onViewportChange);
@@ -257,6 +281,7 @@ onBeforeUnmount(() => {
       ref="root"
       class="ue-bubble"
       :style="{ left: rect.left + 'px', top: rect.top + 'px' }"
+      @focusout="onFocusOut"
     >
       <button
         type="button"
