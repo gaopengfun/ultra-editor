@@ -181,7 +181,7 @@ export function createUltraKitWithLowlight(
   }
 
   if (features.markdown) {
-    extensions.push(MarkdownPaste.configure({ enabled: options.markdownPaste ?? true }));
+    extensions.push(MarkdownPaste.configure({ enabled: options.markdownPaste ?? true, features }));
   }
 
   extensions.push(AIStream);

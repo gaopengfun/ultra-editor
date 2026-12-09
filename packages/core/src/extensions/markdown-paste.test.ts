@@ -40,6 +40,44 @@ describe('markdown paste', () => {
     expect(html).toContain('<ul><li><p>一</p></li><li><p>二</p></li></ul>');
   });
 
+  it('leaves the whole paste alone when the schema cannot hold an image', () => {
+    editor = makeEditor('<p></p>', { features: { image: false } });
+
+    const html = paste(editor, { 'text/plain': '# 标题\n\n![图](https://x/y.png)' });
+
+    // 不接管时至少原样落地；接管后 `<img>` 会被 ProseMirror 静默丢弃。Link
+    // 扩展可能把其中的 URL 自动链接化，所以只断言 Markdown 图像语法还在。
+    expect(html).toContain('![图](');
+    expect(html).toContain('y.png');
+    expect(html).toContain('# 标题');
+  });
+
+  it('leaves a markdown table as text when the table extension is off', () => {
+    editor = makeEditor('<p></p>', { features: { table: false } });
+
+    const html = paste(editor, { 'text/plain': '| a | b |\n| --- | --- |\n| 1 | 2 |' });
+
+    expect(html).toContain('| a | b |');
+  });
+
+  it('leaves a fence as text when the code block extension is off', () => {
+    editor = makeEditor('<p></p>', { features: { codeBlock: false } });
+
+    const html = paste(editor, { 'text/plain': '```ts\nconst a = 1;\n```' });
+
+    expect(html).toContain('```');
+  });
+
+  it('still converts when the disabled features are not used by the text', () => {
+    editor = makeEditor('<p></p>', {
+      features: { image: false, table: false, codeBlock: false }
+    });
+
+    const html = paste(editor, { 'text/plain': '# 标题\n\n- 一' });
+
+    expect(html).toContain('<h1>标题</h1>');
+  });
+
   it('keeps a fenced block as a code block, language and all', () => {
     editor = makeEditor();
 

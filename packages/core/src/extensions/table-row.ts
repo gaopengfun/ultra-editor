@@ -6,6 +6,8 @@ import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 
 const MIN_ROW_HEIGHT = 24;
 const GRAB_ZONE = 5;
+/** 小于这个位移只算单击，不把自动行高固化成内联值。 */
+const ROW_DRAG_THRESHOLD = 2;
 
 interface RowResizeState {
   activeRow: number | null;
@@ -201,6 +203,12 @@ function rowResizingPlugin() {
           // ProseMirror 自己的 MutationObserver 在帧绘制前撤销，整个拖拽因此
           // 没有任何反馈。
           const onMove = (e: MouseEvent) => {
+            // 在窗口外松开时 document 收不到 mouseup，拖拽会一直挂着：回到页面
+            // 只移动鼠标就继续改行高。buttons 为 0 说明按键已经松开，就地收尾。
+            if (e.buttons === 0) {
+              endDrag?.();
+              return;
+            }
             /* v8 ignore next -- mousedown 会先于任何 move 事件设置 activeRow */
             const rowPos = rowState(view.state).activeRow ?? drag.rowPos;
             view.dispatch(
@@ -211,9 +219,13 @@ function rowResizingPlugin() {
             );
           };
 
+          // 窗口失焦同样会吞掉 mouseup（切到别的应用、弹系统对话框）。
+          const onBlur = () => endDrag?.();
+
           const detach = () => {
             document.removeEventListener('mousemove', onMove);
             document.removeEventListener('mouseup', onUp);
+            window.removeEventListener('blur', onBlur);
             dragging = null;
             endDrag = null;
           };
@@ -231,7 +243,7 @@ function rowResizingPlugin() {
           const onUp = (e: MouseEvent) => {
             detach();
 
-            const height = heightAt(e);
+            const moved = Math.abs(e.clientY - drag.startY) >= ROW_DRAG_THRESHOLD;
             view.dom.style.cursor = '';
             view.dom.classList.remove('ue-row-resizing');
 
@@ -252,9 +264,13 @@ function rowResizingPlugin() {
             /* v8 ignore next -- 只有外部重置插件状态才会清空标记；正常拖拽到 mouseup 时必定还在 */
             const rowPos = rowState(view.state).activeRow ?? drag.rowPos;
             let tr = view.state.tr.setMeta(rowResizeKey, null);
-            const node = view.state.doc.nodeAt(rowPos);
-            if (node && node.type.name === 'tableRow') {
-              tr = tr.setNodeMarkup(rowPos, undefined, { ...node.attrs, height });
+            // 没有真正拖动就别写文档：单击会把自动行高固化成内联值，还白得一步
+            // 撤销。只 dispatching 预览清除即可。
+            if (moved) {
+              const node = view.state.doc.nodeAt(rowPos);
+              if (node && node.type.name === 'tableRow') {
+                tr = tr.setNodeMarkup(rowPos, undefined, { ...node.attrs, height: heightAt(e) });
+              }
             }
             view.dispatch(tr);
           };
@@ -262,6 +278,7 @@ function rowResizingPlugin() {
           endDrag = cancel;
           document.addEventListener('mousemove', onMove);
           document.addEventListener('mouseup', onUp);
+          window.addEventListener('blur', onBlur);
           return true;
         }
       }
