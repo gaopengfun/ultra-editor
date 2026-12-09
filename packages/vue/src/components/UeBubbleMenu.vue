@@ -26,6 +26,8 @@ const offscreen = ref(false);
 const rect = ref({ left: 0, top: 0 });
 const menuOpen = ref(false);
 const menuAbove = ref(false);
+/** 列表向哪一侧展开时的可用高度；null 表示还没测量。 */
+const menuMaxHeight = ref<number | null>(null);
 const root = ref<HTMLElement>();
 const taskMenu = ref<HTMLElement>();
 
@@ -148,11 +150,22 @@ function update() {
  * selection in the lower half of a phone-sized window puts half of them out of
  * reach for good.
  */
+// 焦点通常还在编辑器里（菜单按钮用了 mousedown.prevent），所以 Esc 从 window
+// 上收，而不是等它冒泡到气泡根节点。
+const onKey = (event: KeyboardEvent) => {
+  if (event.key !== 'Escape') return;
+  event.preventDefault();
+  menuOpen.value = false;
+};
+
 watch(menuOpen, (open) => {
   if (!open) {
     menuAbove.value = false;
+    menuMaxHeight.value = null;
+    window.removeEventListener('keydown', onKey);
     return;
   }
+  window.addEventListener('keydown', onKey);
   void nextTick(() => {
     // Opening the list is what schedules this, and `update()` keeps the bubble
     // mounted for as long as the list is open — so the element is always here by
@@ -162,10 +175,22 @@ watch(menuOpen, (open) => {
     /* v8 ignore next */
     if (!el) return;
     const height = el.getBoundingClientRect().height;
-    const fitsBelow = rect.value.top + box.height + GAP + height <= window.innerHeight;
-    menuAbove.value = !fitsBelow && rect.value.top - GAP - height >= GAP;
+    const spaceBelow = window.innerHeight - (rect.value.top + box.height + GAP) - GAP;
+    const spaceAbove = rect.value.top - GAP - GAP;
+    // 上下都放不下时选空间更大的一侧，再按那侧的高度限高，让列表可滚动。
+    menuAbove.value = spaceBelow < height && spaceAbove > spaceBelow;
+    menuMaxHeight.value = Math.max(0, menuAbove.value ? spaceAbove : spaceBelow);
   });
 });
+
+const menuStyle = computed(() => ({
+  left: '0',
+  position: 'absolute' as const,
+  ...(menuAbove.value ? { bottom: 'calc(100% + 6px)' } : { top: 'calc(100% + 6px)' }),
+  ...(menuMaxHeight.value === null
+    ? {}
+    : { maxHeight: `${menuMaxHeight.value}px`, overflowY: 'auto' as const })
+}));
 
 function pick(task: AITask) {
   // `update()` 通常会在选区变化时关掉菜单，但 Vue 摘 DOM 要等下一个 tick，这一帧
@@ -221,6 +246,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('mousedown', onOutside, true);
   window.removeEventListener('scroll', onViewportChange, true);
   window.removeEventListener('resize', onViewportChange);
+  window.removeEventListener('keydown', onKey);
 });
 </script>
 
@@ -280,17 +306,7 @@ onBeforeUnmount(() => {
         </button>
       </template>
 
-      <div
-        v-if="menuOpen"
-        ref="taskMenu"
-        class="ue-menu"
-        role="menu"
-        :style="
-          menuAbove
-            ? { left: '0', bottom: 'calc(100% + 6px)', position: 'absolute' }
-            : { left: '0', top: 'calc(100% + 6px)', position: 'absolute' }
-        "
-      >
+      <div v-if="menuOpen" ref="taskMenu" class="ue-menu" role="menu" :style="menuStyle">
         <button
           v-for="task in aiTasks"
           :key="task"

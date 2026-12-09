@@ -10,12 +10,11 @@ import { isImeComposing } from '@ultra-editor/core/lean';
 import { isTop, pop, push } from '../composables/useOverlayStack';
 import { lockScroll, unlockScroll } from '../composables/useScrollLock';
 
+// 组件自己不知道当前语言，所以 `closeLabel` 没有内置默认值：漏传时属性直接
+// 省略，而不是在某种语言下冒出一个硬编码的英文。调用方应传入翻译后的文案。
 const props = withDefaults(
   defineProps<{ modelValue: boolean; title?: string; width?: string; closeLabel?: string }>(),
-  {
-    width: '480px',
-    closeLabel: 'Close'
-  }
+  { width: '480px' }
 );
 
 const emit = defineEmits<{

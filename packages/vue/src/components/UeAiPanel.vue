@@ -12,7 +12,12 @@ import type { AIController } from '../composables/useAi';
 import { isTop, pop, push } from '../composables/useOverlayStack';
 import { isImeComposing, type MessageKey, type Translator } from '@ultra-editor/core/lean';
 
-const props = defineProps<{ controller: AIController; t: Translator }>();
+const props = defineProps<{
+  controller: AIController;
+  t: Translator;
+  /** 打开面板的触发器可能已被 v-if 卸载（生成锁收起工具栏）；此时把焦点交给它。 */
+  focusFallback?: () => void;
+}>();
 
 const OVERLAY_ID = `ai-panel-${(seq += 1)}`;
 
@@ -102,7 +107,9 @@ watch(
       pop(OVERLAY_ID);
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('resize', onResize);
-      lastFocused?.focus?.();
+      // 触发器被卸载时 focus() 是 no-op，焦点会掉回 <body>；改交给宿主。
+      if (lastFocused?.isConnected) lastFocused.focus();
+      else props.focusFallback?.();
       lastFocused = null;
     }
   }

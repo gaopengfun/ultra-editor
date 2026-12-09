@@ -20,7 +20,7 @@ const closeButton = () => document.body.querySelector<HTMLButtonElement>('.ue-di
 /** Mount closed, then open — the v-model flow every caller uses. */
 async function openDialog(props: Record<string, unknown> = {}, slots: Record<string, string> = {}) {
   wrapper = mount(UeDialog, {
-    props: { modelValue: false, ...props },
+    props: { modelValue: false, closeLabel: '关闭', ...props },
     slots: { default: '<p class="body">正文</p>', ...slots },
     attachTo: document.body
   });
@@ -34,7 +34,10 @@ const press = (key: string, init: KeyboardEventInit & { keyCode?: number } = {})
 
 describe('UeDialog', () => {
   it('renders nothing until it is opened', () => {
-    wrapper = mount(UeDialog, { props: { modelValue: false }, attachTo: document.body });
+    wrapper = mount(UeDialog, {
+      props: { modelValue: false, closeLabel: '关闭' },
+      attachTo: document.body
+    });
     expect(dialog()).toBeNull();
   });
 
@@ -87,9 +90,11 @@ describe('UeDialog', () => {
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false]);
   });
 
-  it('gives the close icon a default accessible name', async () => {
-    await openDialog();
-    expect(closeButton()?.getAttribute('aria-label')).toBe('Close');
+  it('has no built-in label to fall back to', async () => {
+    // closeLabel 现在是必填的；这里模拟 JS 调用方漏传，确认组件不会自己造一个
+    // 英文标签出来。
+    await openDialog({ closeLabel: undefined });
+    expect(closeButton()?.getAttribute('aria-label')).toBeNull();
   });
 
   it('closes on a backdrop mousedown but ignores one that started inside the panel', async () => {
@@ -394,7 +399,10 @@ describe('UeDialog', () => {
   // Opening moves focus into the panel a tick late, by which point a dialog torn
   // down in the meantime has no panel left to focus.
   it('survives being torn down before it has finished opening', async () => {
-    wrapper = mount(UeDialog, { props: { modelValue: false }, attachTo: document.body });
+    wrapper = mount(UeDialog, {
+      props: { modelValue: false, closeLabel: '关闭' },
+      attachTo: document.body
+    });
 
     await wrapper.setProps({ modelValue: true });
     expect(() => wrapper.unmount()).not.toThrow();

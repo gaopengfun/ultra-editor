@@ -114,11 +114,22 @@ interface EditorApi {
 
 let wrapper: VueWrapper;
 let editor: Editor;
+/**
+ * `wrapper.emitted()` cannot be read after `unmount()`: VTU 2.6 clears the whole
+ * history in its `finally`. Keep a direct listener for the cases that need to
+ * assert what the host received on the way out.
+ */
+let modelUpdates: string[] = [];
 
 async function mountEditor(props: Partial<UltraEditorProps> = {}) {
+  modelUpdates = [];
   wrapper = mount(UltraEditor, {
     attachTo: document.body,
-    props: { modelValue: '<p>正文</p>', ...props }
+    props: {
+      modelValue: '<p>正文</p>',
+      ...props,
+      'onUpdate:modelValue': (value: string) => modelUpdates.push(value)
+    }
   });
   await nextTick();
   editor = api().editor;
@@ -152,7 +163,9 @@ const statusbar = () => wrapper.get('.ue-statusbar').text();
  * so the document position under the pointer has to be supplied by the test.
  */
 function pointAt(pos: number | null, inside = pos ?? -1) {
-  vi.spyOn(editor.view, 'posAtCoords').mockReturnValue(pos === null ? null : { pos, inside });
+  vi.spyOn(editor.view, 'posAtCoords').mockReturnValue(
+    pos === null ? null : { pos, inside, affinity: 0 }
+  );
 }
 
 function rightClick(target: Element) {
@@ -437,7 +450,30 @@ describe('two-way binding', () => {
 
     wrapper.unmount();
 
-    expect(wrapper.emitted('update:modelValue')?.[0]).toEqual(['<p>临别一笔正文</p>']);
+    expect(modelUpdates).toEqual(['<p>临别一笔正文</p>']);
+  });
+
+  it('keeps the pre-generation edit when unmounted mid-generation', async () => {
+    // 加锁后 flush 会暂缓，而解锁发生在 scope 销毁里、那时 ai.locked 的 watcher
+    // 已经停掉。若不单独补发，锁前排队的一笔输入会永远留在编辑器里。
+    const stream = paced(['AI 内容']);
+    await mountEditor({
+      modelValue: '<p>正文</p>',
+      debounce: 5000,
+      ai: { provider: stream.provider }
+    });
+
+    editor.commands.insertContent('x');
+    await nextTick();
+    expect(modelUpdates).toEqual([]);
+
+    api().runAI('continue');
+    await vi.waitFor(() => expect(panelButton('丢弃')).toBeDefined());
+
+    // 一个 chunk 都还没放出来就卸载：文档里只有用户的输入，没有模型输出。
+    wrapper.unmount();
+
+    expect(modelUpdates).toEqual(['<p>x正文</p>']);
   });
 
   it('cancels a stale debounced edit when the parent replaces the document', async () => {
@@ -652,7 +688,7 @@ describe('markdown source mode', () => {
 
     wrapper.unmount();
 
-    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual(['<h1>未退出就卸载</h1><p></p>']);
+    expect(modelUpdates.at(-1)).toBe('<h1>未退出就卸载</h1><p></p>');
   });
 
   it('takes markdown handed to it while the textarea is open', async () => {
@@ -1369,6 +1405,21 @@ describe('rotating and cropping an image', () => {
     expect(upload).toHaveBeenCalledWith(expect.any(Blob), 'rotate.png');
     expect(editor.getHTML()).toContain('src="https://cdn.example.com/rotated.png"');
     expect(toasts()).toEqual(['已旋转']);
+  });
+
+  it('names a JPEG re-encode with a .jpg extension', async () => {
+    exported = new Blob(['jpeg'], { type: 'image/jpeg' });
+    const upload = vi.fn(async () => 'https://cdn.example.com/rotated.jpg');
+    await openImageMenu({
+      upload,
+      fetchImage: async () => new Blob(['jpeg'], { type: 'image/jpeg' })
+    });
+
+    menuItem('顺时针旋转 90°')?.click();
+    await flushPromises();
+    await flush();
+
+    expect(upload).toHaveBeenCalledWith(expect.any(Blob), 'rotate.jpg');
   });
 
   it('runs one rotation at a time, however fast the menu is clicked', async () => {
@@ -2283,6 +2334,41 @@ describe('AI', () => {
     // 先确认这笔写入真的落进了文档，否则“没有 emit”可能只是因为命令根本没生效。
     expect(editor.getHTML()).toContain('<h1>');
     expect(wrapper.emitted('update:modelValue')).toBeUndefined();
+  });
+
+  it('does not let a host editable toggle re-open the document mid-generation', async () => {
+    const stream = paced(['AI']);
+    await mountEditor({ modelValue: '<p>正文</p>', ai: { provider: stream.provider } });
+
+    api().runAI('continue');
+    await vi.waitFor(() => expect(panelButton('丢弃')).toBeDefined());
+    expect(editor.isEditable).toBe(false);
+
+    // 宿主把 editable 拨到 false 再拨回 true（例如「保存中只读」模式结束）。
+    // 目标文档里仍是未接受的模型输出，不能被重新打开。
+    await wrapper.setProps({ editable: false });
+    await wrapper.setProps({ editable: true });
+
+    expect(editor.isEditable).toBe(false);
+  });
+
+  it('returns focus to the editor when the opener disappeared during generation', async () => {
+    const stream = paced(['AI']);
+    await mountEditor({ modelValue: '<p>正文</p>', ai: { provider: stream.provider } });
+
+    // 打开面板时记录的触发器在生成期间被卸载（工具栏随生成锁收起）。
+    const opener = document.createElement('button');
+    document.body.appendChild(opener);
+    opener.focus();
+
+    api().runAI('continue');
+    await vi.waitFor(() => expect(panelButton('丢弃')).toBeDefined());
+    opener.remove();
+
+    panelButton('丢弃')?.click();
+    await flush();
+
+    expect(document.activeElement).toBe(editor.view.dom);
   });
 
   it('holds a debounced emit queued before the generation starts until the lock lifts', async () => {

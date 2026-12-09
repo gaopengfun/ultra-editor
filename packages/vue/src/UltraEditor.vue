@@ -318,6 +318,11 @@ const slashRender = () => ({
 
 /* Editor -------------------------------------------------------------------- */
 
+// 生成锁定期的一次性状态：加锁前的文档快照，以及当前是否处于锁中。`flushEmit`
+// 在锁中会刻意暂缓，解锁又发生在组件销毁之后，所以卸载时必须靠这份快照补发。
+let editorLocked = false;
+let lockedSnapshot: string | null = null;
+
 // Registered before `useEditor`, so a pending debounced value is serialized
 // before that composable tears down the ProseMirror schema during unmount.
 onBeforeUnmount(() => {
@@ -326,6 +331,14 @@ onBeforeUnmount(() => {
   if (sourceMode.value) applySource();
   clearTimeout(debounceTimer);
   flushEmit();
+  // 生成锁定期卸载：flushEmit 被锁挡回，而解锁发生在本组件销毁之后。用加锁时
+  // 的快照补发锁前排队的用户输入；不能用当前文档——里面混着未接受的模型输出。
+  if (editorLocked && pending && lockedSnapshot !== null) {
+    pending = false;
+    lastEmitted = lockedSnapshot;
+    emit('update:modelValue', lockedSnapshot);
+    emit('change', lockedSnapshot);
+  }
 });
 
 const editor = useEditor({
@@ -422,14 +435,29 @@ const editor = useEditor({
 
 // `t` is passed as the ref, not its current value: the AI panel's strings have to
 // follow a locale change like every other component's do.
-const ai = useAi(editor, provider, t, toRef(props, 'locale'), () => props.editable);
+const ai = useAi(
+  editor,
+  provider,
+  t,
+  toRef(props, 'locale'),
+  () => props.editable,
+  () => {
+    // 加锁这一刻文档里还只有用户自己的内容；流式输出落笔之后就无法区分了。
+    editorLocked = true;
+    /* v8 ignore next -- execute() 已确认 editor.value 存在才会走到加锁 */
+    lockedSnapshot = editor.value?.getHTML() ?? null;
+  }
+);
 
 // 锁期间 `flushEmit` 只暂缓不丢值，解锁时必须把那次待发的 emit 补上，否则
 // 宿主 v-model 会永久停在生成前的状态。
 watch(
   () => ai.locked.value,
   (locked) => {
-    if (!locked) flushEmit();
+    if (locked) return;
+    editorLocked = false;
+    lockedSnapshot = null;
+    flushEmit();
   }
 );
 
@@ -506,7 +534,9 @@ watch(
     // 工具栏一消失，源码模式就没有可用的退出入口，而它的 textarea 仍会接受
     // 输入。在编辑器转入只读之前，先应用作者写下的内容并回到文档视图。
     if (!value && sourceMode.value) toggleSourceMode();
-    editor.value?.setEditable(value);
+    // 宿主「可编辑」的意图要让位于生成锁：锁期间文档里是未接受的模型输出。
+    // 解锁时 lockEditor(false) 会按宿主当前意图恢复。
+    editor.value?.setEditable(value && !ai.locked.value);
   }
 );
 
@@ -778,6 +808,10 @@ async function uploadBlob(blob: Blob, filename: string): Promise<string> {
   return url;
 }
 
+/** 重编码的产物可能已是 JPEG，文件名要跟随实际字节，而不是写死 `.png`。 */
+const uploadName = (base: string, blob: Blob) =>
+  `${base}.${blob.type === 'image/jpeg' ? 'jpg' : 'png'}`;
+
 async function rotate(degrees: 90 | -90) {
   if (rotating.value) return;
   const target = trackSelectedImage();
@@ -794,7 +828,7 @@ async function rotate(degrees: 90 | -90) {
     );
     if (blob.size > upload.value.maxSize) throw new Error('too-large');
 
-    const url = await uploadBlob(blob, 'rotate.png');
+    const url = await uploadBlob(blob, uploadName('rotate', blob));
     if (target.update({ src: url, width: null, height: null })) {
       toasts.success(t.value('image.rotated'));
     }
@@ -832,7 +866,7 @@ async function onCropped(blob: Blob) {
   const notice = toasts.loading(t.value('image.uploading'));
   try {
     if (blob.size > upload.value.maxSize) throw new Error('too-large');
-    const url = await uploadBlob(blob, 'crop.png');
+    const url = await uploadBlob(blob, uploadName('crop', blob));
     target?.update({ src: url, width: null, height: null });
   } catch {
     toasts.error(t.value('image.uploadFailed'));
@@ -1089,7 +1123,7 @@ defineExpose({
       @ai="ai.start"
     />
 
-    <UeAiPanel :controller="ai" :t="t" />
+    <UeAiPanel :controller="ai" :t="t" :focus-fallback="() => editor?.commands.focus()" />
 
     <UeToasts :toasts="toasts.toasts.value" />
   </div>

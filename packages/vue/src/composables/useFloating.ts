@@ -1,4 +1,5 @@
 import { nextTick, onBeforeUnmount, ref, watch, type Ref } from 'vue';
+import { isTop, pop, push } from './useOverlayStack';
 
 export interface FloatingAnchor {
   x: number;
@@ -30,6 +31,8 @@ export function clampToViewport(
   };
 }
 
+let nextOverlayId = 0;
+
 /**
  * Position a floating element at a viewport point, clamped inside the viewport,
  * and close it on the usual escape hatches.
@@ -53,6 +56,9 @@ export function useFloating(
 ) {
   const element = ref<HTMLElement>();
   const position = ref({ left: 0, top: 0 });
+  // 每个浮层都要有自己的栈标识：叠放顺序是页面级事实，同一次 Escape 只能关
+  // 掉最上面那个。
+  const overlayId = `ue-floating-${nextOverlayId++}`;
 
   async function place() {
     position.value = { left: anchor.value.x, top: anchor.value.y };
@@ -87,7 +93,9 @@ export function useFloating(
       close();
   };
   const onKey = (event: KeyboardEvent) => {
-    if (event.key === 'Escape' && !inFlyout(event)) close();
+    // 只有叠放栈顶的浮层响应 Escape：否则它下方的 AI 面板会同时收到这一击，
+    // 把正在展示的生成结果丢掉。
+    if (event.key === 'Escape' && !inFlyout(event) && isTop(overlayId)) close();
   };
 
   // `scroll` 不冒泡，但仍会到达 window 上的捕获监听——包括浮层自身可滚动
@@ -102,6 +110,9 @@ export function useFloating(
   let frame = 0;
 
   function bind() {
+    // 栈登记不延后：Escape 可能在监听器真正绑定前就到达，而叠放顺序从打开那
+    // 一刻起就必须正确。
+    push(overlayId);
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => {
       window.addEventListener('mousedown', onPointerDown, true);
@@ -112,6 +123,7 @@ export function useFloating(
   }
 
   function unbind() {
+    pop(overlayId);
     cancelAnimationFrame(frame);
     window.removeEventListener('mousedown', onPointerDown, true);
     window.removeEventListener('keydown', onKey, true);

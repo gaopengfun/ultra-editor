@@ -104,7 +104,12 @@ export function useAi(
   provider: Ref<AIProvider | null | undefined>,
   t: Ref<Translator>,
   locale: Ref<LocaleName>,
-  isEditable: () => boolean
+  isEditable: () => boolean,
+  /**
+   * 加锁前的回调：此刻文档里还只有用户自己的内容。宿主用它记下快照，
+   * 供「生成中途卸载」时补发锁前排队的编辑。
+   */
+  beforeInsertLock?: () => void
 ): AIController {
   const state = reactive<AIPanelState>({
     open: false,
@@ -293,6 +298,9 @@ export function useAi(
 
     const insert = state.mode === 'insert';
     if (insert) {
+      // 先让宿主记下加锁前的文档：一旦开始锁，flush 就会暂缓，而流式输出
+      // 会写进同一篇文档，之后再也分不清哪些是用户输入。
+      beforeInsertLock?.();
       instance.commands.aiStreamStart();
       lockEditor(true);
     } else {

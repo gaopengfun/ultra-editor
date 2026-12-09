@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { defineComponent, nextTick, ref } from 'vue';
 import { useFloating, type FloatingAnchor } from './useFloating';
+import { pop, push } from './useOverlayStack';
 
 // jsdom has no layout: every element measures 0×0 unless it is told otherwise.
 function surface(width = 200, height = 100) {
@@ -185,6 +186,23 @@ describe('useFloating', () => {
 
     press(window, 'Escape');
     expect(floating.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('yields Escape to a newer overlay instead of closing underneath it', async () => {
+    // 菜单和 AI 面板都在 window 捕获阶段监听 Escape。没有仲裁时，一次按键会既
+    // 关掉菜单又丢弃面板里的生成。
+    const floating = mountFloating();
+    await open(floating);
+
+    push('newer-overlay');
+    press(window, 'Escape');
+    expect(floating.close).not.toHaveBeenCalled();
+
+    pop('newer-overlay');
+    press(window, 'Escape');
+    expect(floating.close).toHaveBeenCalledTimes(1);
+
+    floating.wrapper.unmount();
   });
 
   it('lets an Escape inside a flyout close the flyout, not the surface underneath', async () => {
