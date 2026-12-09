@@ -3,7 +3,7 @@ import { Editor, Node as TiptapNode, type JSONContent } from '@tiptap/core';
 import { createUltraKit } from '../kit';
 import { ImageFigure } from '../extensions/image-figure';
 import { docToMarkdown } from './serialize';
-import { markdownToHTML } from './parse';
+import { inlineToHTML, markdownToHTML } from './parse';
 import { looksLikeMarkdown } from './index';
 
 function editorWith(html: string) {
@@ -166,6 +166,20 @@ describe('document to markdown', () => {
     expect(toMarkdown('<p><code>`x`</code></p>')).toBe('`` `x` ``');
   });
 
+  it('preserves spaces at the edges of a code span', () => {
+    // 解析器会按 CommonMark 去掉两侧各一个空格，所以序列化时必须先补一个，
+    // 否则 `" x "` 回来就变成了 `"x"`。
+    expect(markdownOfInline([{ type: 'text', text: ' x ', marks: [{ type: 'code' }] }])).toBe(
+      '`  x  `'
+    );
+    expect(inlineToHTML('`  x  `')).toBe('<code> x </code>');
+    // 全空白的代码段不去空格，也不能补，否则内容反而变长。
+    expect(markdownOfInline([{ type: 'text', text: '   ', marks: [{ type: 'code' }] }])).toBe(
+      '`   `'
+    );
+    expect(inlineToHTML('`   `')).toBe('<code>   </code>');
+  });
+
   it('writes a link title and reads it back', () => {
     const html = '<p><a href="https://x.com" title="t">a</a></p>';
     expect(toMarkdown(html)).toBe('[a](https://x.com "t")');
@@ -173,6 +187,19 @@ describe('document to markdown', () => {
 
     const backslash = '<p><a href="https://x.com" title="a\\b">a</a></p>';
     expect(markdownToHTML(toMarkdown(backslash))).toContain('title="a\\b"');
+  });
+
+  it('keeps a link whose protocol the editor itself allows', () => {
+    const html = '<p><a href="ftp://example.com/x">a</a></p>';
+    expect(markdownToHTML(toMarkdown(html))).toBe(html);
+  });
+
+  it('keeps a backslash inside a link destination', () => {
+    // 解析器在扫描链接之前就处理反斜杠转义；destination 不双写的话，URL 里的
+    // `\` 会把后一个字符当成转义吃掉（`a\*b` → `a*b`）。
+    const html = '<p><a href="https://x.com/a\\*b">t</a></p>';
+    expect(toMarkdown(html)).toBe('[t](https://x.com/a\\\\*b)');
+    expect(markdownToHTML(toMarkdown(html))).toContain('href="https://x.com/a\\*b"');
   });
 
   it('writes a link with no href as its text', () => {
@@ -223,6 +250,22 @@ describe('document to markdown', () => {
     expect(toMarkdown('<p>a<strong> b </strong>c</p>')).toBe('a **b** c');
     expect(toMarkdown('<p>a<em> b </em>c</p>')).toBe('a *b* c');
     expect(toMarkdown('<p>a<s> b </s>c</p>')).toBe('a ~~b~~ c');
+  });
+
+  it('round-trips adjacent bold and italic runs without merging delimiters', () => {
+    // 相邻节点各自包标记，`**a**` + `*b*` + `**c**` 必然拼出 `***`。解析器若把
+    // 它当成一对三连定界符，b 会被读成嵌套的 em>strong，源码模式一进一出就改
+    // 了格式。
+    const html = '<p><strong>a</strong><em>b</em><strong>c</strong></p>';
+    expect(toMarkdown(html)).toBe('**a***b***c**');
+    expect(markdownToHTML(toMarkdown(html))).toBe(html);
+
+    // 同样的合并会出现在「粗体里带链接」与斜体相接处：`**a****[b](…)***c*`。
+    // 读错时不仅多出 italic，还会把星号当正文写进文本。
+    const linked =
+      '<p><strong>a</strong><strong><a href="https://x.com">b</a></strong><em>c</em></p>';
+    expect(toMarkdown(linked)).toBe('**a****[b](https://x.com)***c*');
+    expect(markdownToHTML(toMarkdown(linked))).toBe(linked);
   });
 
   it('keeps entity escaping inside a link label', () => {
@@ -467,6 +510,25 @@ describe('document to markdown', () => {
   it('escapes a pipe inside a table cell', () => {
     const html = '<table><tbody><tr><th><p>a|b</p></th></tr></tbody></table>';
     expect(toMarkdown(html)).toBe('| a\\|b |\n| --- |');
+  });
+
+  it('keeps an image that sits directly in a table cell', () => {
+    // Image 是块节点，单元格允许它直接作为子节点。旧实现把整个 image 节点交给
+    // serializeInline，只遍历了它空的子内容，图片就地消失。
+    const html =
+      '<table><tbody><tr><th><p>h</p></th></tr>' +
+      '<tr><td><img src="/a.png" alt="图"></td></tr></tbody></table>';
+    expect(toMarkdown(html)).toBe('| h |\n| --- |\n| ![图](/a.png) |');
+    expect(markdownToHTML(toMarkdown(html))).toContain('src="/a.png"');
+  });
+
+  it('escapes a leading colon so a paragraph cannot be read as a table', () => {
+    // 表格分隔线允许以 `:` 开头；行首不转义的话，正文第二行 `:---|` 会让整段
+    // 被解析器当成 GFM 表格。
+    const html = '<p>a|b<br>:---|</p>';
+    const markdown = toMarkdown(html);
+    expect(markdown).toBe('a|b  \n\\:---|');
+    expect(markdownToHTML(markdown)).toBe('<p>a|b<br>:---|</p>');
   });
 
   it('flattens columns, which markdown has no syntax for', () => {

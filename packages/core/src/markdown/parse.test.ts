@@ -39,6 +39,10 @@ describe('inline markdown', () => {
     expect(inlineToHTML('*a **b** c*')).toBe('<em>a <strong>b</strong> c</em>');
     expect(inlineToHTML('**a *b')).toBe('**a *b');
     expect(inlineToHTML('* a*')).toBe('* a*');
+    // 下划线与删除线走独立的配对趟，未闭合时同样保持字面文本。
+    expect(inlineToHTML('__a')).toBe('__a');
+    expect(inlineToHTML('~~a')).toBe('~~a');
+    expect(inlineToHTML('_a')).toBe('_a');
     // 收标记前是空白时不算收标记，要继续向后找。
     expect(inlineToHTML('*a * b*')).toBe('<em>a * b</em>');
   });
@@ -373,6 +377,15 @@ describe('block markdown', () => {
     expect(markdownToHTML('- 步骤\n  1. 先做\n  2. 再做')).toBe(
       '<ul><li>步骤<ol><li>先做</li><li>再做</li></ol></li></ul>'
     );
+  });
+
+  it('reads setext headings instead of splitting them into a paragraph and a rule', () => {
+    expect(markdownToHTML('标题\n===')).toBe('<h1>标题</h1>');
+    expect(markdownToHTML('标题\n---')).toBe('<h2>标题</h2>');
+    // 前面没有段落时，单独的 `---` 仍然是分隔线。
+    expect(markdownToHTML('---')).toBe('<hr>');
+    // 多行段落整体成为标题。
+    expect(markdownToHTML('第一行\n第二行\n===')).toBe('<h1>第一行\n第二行</h1>');
   });
 
   it('converts thematic breaks', () => {
@@ -812,6 +825,21 @@ describe('block markdown', () => {
     expect(large).toBeLessThan(500);
     // 线性算法随规模增长到约 4 倍；旧的二次方会到 16 倍。阈值留足 CI 抖动余量。
     expect(large / small).toBeLessThanOrEqual(8);
+  });
+
+  it('consumes a long blank-line run inside a list in linear time', () => {
+    // 旧实现每遇到一个空行都向前重扫剩余空行，空行后跟着缩进续行时又只消费
+    // 一个空行，于是 N 个空行被扫 N 次：32000 个约 2.6 秒，80000 个约 16 秒。
+    // 用绝对耗时而不是比值：线性实现是毫秒级，比值在亚毫秒样本上全是噪声。
+    const input = '- a\n' + '\n'.repeat(80_000) + '  b';
+    markdownToHTML(input); // 预热
+
+    const started = performance.now();
+    const html = markdownToHTML(input);
+    const elapsed = performance.now() - started;
+
+    expect(html).toContain('b');
+    expect(elapsed).toBeLessThan(2000);
   });
 
   it('scans a long unmatched backtick run in linear time', () => {

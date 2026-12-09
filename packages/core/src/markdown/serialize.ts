@@ -32,8 +32,8 @@ const INLINE_ESCAPE = /([\\`*_[\]~])/g;
  */
 const ENTITY_REFERENCE = new RegExp(ENTITY_PATTERN, 'g');
 
-/** Markdown that only bites at the start of a line. */
-const LEADING_SYMBOL = /^(\s*)([#>+\-|])/;
+/** Markdown that only bites at the start of a line. `:` is here for table dividers. */
+const LEADING_SYMBOL = /^(\s*)([#>+\-|:])/;
 const LEADING_NUMBER = /^(\s*)(\d+)([.)])/;
 
 /**
@@ -84,10 +84,13 @@ function destination(url: string): string {
     else if (char === ')' && --depth < 0) unbalanced = true;
   }
   const bareSurvives = !/\s/.test(url) && !unbalanced && depth === 0 && deepest <= 2;
+  // 解析器在扫描链接之前就处理反斜杠转义，所以 URL 里的字面 `\` 必须双写；
+  // 否则它会吃掉后一个字符（`a\*b` 回读成 `a*b`）。
+  const escaped = url.replace(/\\/g, '\\\\');
   // An angle-wrapped destination cannot carry an angle bracket of its own, and
   // the parser reads no escapes inside one — such a URL has no form that round
   // trips, so it goes out bare rather than wrapped into something worse.
-  return bareSurvives || /[<>]/.test(url) ? url : `<${url}>`;
+  return bareSurvives || /[<>]/.test(url) ? escaped : `<${escaped}>`;
 }
 
 /**
@@ -155,7 +158,10 @@ function wrapKeepingSpaceOutside(mark: Mark, text: string): string {
 function codeSpan(text: string): string {
   let fence = '`';
   while (text.includes(fence)) fence += '`';
-  const pad = text.startsWith('`') || text.endsWith('`') ? ' ' : '';
+  // 反引号贴边会粘住围栏；空白贴边则会被解析器当成分隔符剥掉。两种情况都要
+  // 补一个空格——但全空白的代码段本来就不会被剥，补了反而变长。
+  const edgeSpace = text.trim() !== '' && (/^\s/.test(text) || /\s$/.test(text));
+  const pad = text.startsWith('`') || text.endsWith('`') || edgeSpace ? ' ' : '';
   return `${fence}${pad}${text}${pad}${fence}`;
 }
 
@@ -249,7 +255,11 @@ function tableRow(row: ProseMirrorNode): string[] {
   const cells: string[] = [];
   row.forEach((cell) => {
     const parts: string[] = [];
-    cell.forEach((block) => parts.push(serializeInline(block)));
+    cell.forEach((block) =>
+      // 图片是块节点，可以直接坐在单元格里。交给 serializeInline 只会遍历它
+      // 空的子内容，图片就地消失。
+      parts.push(block.type.name === 'image' ? imageMarkdown(block) : serializeInline(block))
+    );
     cells.push(foldBreaks(parts.join(' ').replace(/\|/g, '\\|')));
   });
   return cells;
