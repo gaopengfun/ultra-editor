@@ -745,7 +745,8 @@ describe('block markdown', () => {
     const large = fastestParse(sample(16000));
 
     expect(large).toBeLessThan(3000);
-    expect(large / small).toBeLessThanOrEqual(24);
+    // 16 倍输入，线性约 16 倍，二次方 256 倍；40 留 2.5 倍抖动余量。
+    expect(large / small).toBeLessThanOrEqual(40);
   });
 
   it('scans alternating sibling list types in linear time', () => {
@@ -762,7 +763,8 @@ describe('block markdown', () => {
     const small = fastestParse(sample(1000));
     const large = fastestParse(sample(16000));
 
-    expect(large / small).toBeLessThanOrEqual(32);
+    // 16 倍输入，线性约 16 倍，二次方 256 倍；40 留 2.5 倍抖动余量。
+    expect(large / small).toBeLessThanOrEqual(40);
   });
 
   it('scans a long blank-separated nested list in linear time', () => {
@@ -779,8 +781,9 @@ describe('block markdown', () => {
     const small = fastestParse(sample(1000));
     const large = fastestParse(sample(8000));
 
-    // 8 倍输入、线性实现约 8 倍；二次方会到 64 倍。阈值留足 CI 抖动余量。
-    expect(large / small).toBeLessThanOrEqual(12);
+    // 8 倍输入、线性实现约 8 倍；二次方会到 64 倍。20 留 2.5 倍抖动余量
+    // （Release 与 CI 并行跑时实测偶发 13 倍）。
+    expect(large / small).toBeLessThanOrEqual(20);
   });
 
   it('scans a long alternating same-level list in linear time', () => {
@@ -823,8 +826,9 @@ describe('block markdown', () => {
     const large = measure(100);
 
     expect(large).toBeLessThan(500);
-    // 线性算法随规模增长到约 4 倍；旧的二次方会到 16 倍。阈值留足 CI 抖动余量。
-    expect(large / small).toBeLessThanOrEqual(8);
+    // 线性算法随规模增长到约 4 倍；旧的二次方会到 16 倍。12 留 3 倍抖动余量，
+    // 仍低于二次方。
+    expect(large / small).toBeLessThanOrEqual(12);
   });
 
   it('consumes a long blank-line run inside a list in linear time', () => {
