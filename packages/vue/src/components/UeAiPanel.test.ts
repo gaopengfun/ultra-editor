@@ -109,7 +109,12 @@ let controller: AIController;
 let wrapper: VueWrapper;
 
 function setup(
-  options: { provider?: AIProvider | null; content?: string; locale?: LocaleName } = {}
+  options: {
+    provider?: AIProvider | null;
+    content?: string;
+    locale?: LocaleName;
+    focusFallback?: () => void;
+  } = {}
 ) {
   const element = document.createElement('div');
   document.body.appendChild(element);
@@ -129,7 +134,11 @@ function setup(
 
   wrapper = mount(UeAiPanel, {
     attachTo: document.body,
-    props: { controller, t: t.value }
+    props: {
+      controller,
+      t: t.value,
+      ...(options.focusFallback ? { focusFallback: options.focusFallback } : {})
+    }
   });
 }
 
@@ -403,6 +412,46 @@ describe('generating into the document', () => {
     button('丢弃')?.click();
     await nextTick();
     expect(document.activeElement).toBe(editor.view.dom);
+  });
+
+  it('falls back to the caller’s focus target when the opener is gone', async () => {
+    const stream = paced(['一段']);
+    const focusFallback = vi.fn();
+    setup({ provider: stream.provider, focusFallback });
+
+    // 打开面板时记录的触发器随后被 v-if 卸载（生成锁收起工具栏就是这样）。
+    const opener = document.createElement('button');
+    document.body.appendChild(opener);
+    opener.focus();
+
+    controller.start('continue');
+    await nextTick();
+    await nextTick();
+    opener.remove();
+
+    button('丢弃')?.click();
+    await nextTick();
+
+    expect(focusFallback).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes quietly when the opener is gone and no fallback was given', async () => {
+    const stream = paced(['一段']);
+    setup({ provider: stream.provider });
+
+    const opener = document.createElement('button');
+    document.body.appendChild(opener);
+    opener.focus();
+
+    controller.start('continue');
+    await nextTick();
+    await nextTick();
+    opener.remove();
+
+    expect(() => button('丢弃')?.click()).not.toThrow();
+    await nextTick();
+
+    expect(panel()).toBeNull();
   });
 
   it('streams the model’s words into the document as they arrive', async () => {

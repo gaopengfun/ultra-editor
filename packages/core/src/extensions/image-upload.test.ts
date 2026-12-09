@@ -127,6 +127,32 @@ describe('ImageUpload commands', () => {
     expect(onUploadError).toHaveBeenCalledWith(expect.objectContaining({ code: 'failed' }));
   });
 
+  it('treats an empty URL from the handler as a failure', async () => {
+    // `isSafeImageUrl('')` 为真（相对 URL），不单独判空就会插出 `<img src="">`。
+    upload = vi.fn<UploadHandler>(async () => '   ');
+    const editor = makeEditor({ upload: { upload }, onUploadError });
+
+    editor.commands.uploadImages([imageFile()]);
+    await flush();
+
+    expect(editor.getHTML()).not.toContain('<img');
+    expect(placeholders(editor)).toBe(0);
+    expect(onUploadError).toHaveBeenCalledWith(expect.objectContaining({ code: 'failed' }));
+  });
+
+  it('treats a missing URL from the handler as a failure', async () => {
+    // 宿主常写 `data?.url`：字段缺失时 resolve 的是 undefined，不是 null。
+    upload = vi.fn<UploadHandler>(async () => undefined as unknown as string);
+    const editor = makeEditor({ upload: { upload }, onUploadError });
+
+    editor.commands.uploadImages([imageFile()]);
+    await flush();
+
+    expect(editor.getHTML()).not.toContain('<img');
+    expect(placeholders(editor)).toBe(0);
+    expect(onUploadError).toHaveBeenCalledWith(expect.objectContaining({ code: 'failed' }));
+  });
+
   it('reports a batch as failed without placeholders when the size getter throws', async () => {
     const editor = makeEditor({
       upload: {
@@ -412,7 +438,7 @@ describe('ImageUpload drop', () => {
   it('uploads an image dropped at the position under the pointer', async () => {
     const editor = makeEditor({ upload: { upload } }, '<p>第一段</p><p>第二段</p>');
     // jsdom does no layout, so posAtCoords can never resolve a real point.
-    vi.spyOn(editor.view, 'posAtCoords').mockReturnValue({ pos: 1, inside: 0 });
+    vi.spyOn(editor.view, 'posAtCoords').mockReturnValue({ pos: 1, inside: 0, affinity: 0 });
 
     const event = dropEvent([imageFile('dropped.png')]);
     expect(drop(editor.view, event)).toBe(true);

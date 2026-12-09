@@ -29,7 +29,12 @@ function emit(handler: () => void): void {
 }
 
 export interface AIRun {
-  /** Resolves with the full text; rejects only on a real failure, never on abort. */
+  /**
+   * Resolves with the full text; rejects only on a real failure, never on abort.
+   *
+   * 只传 `handlers`、不读取 `done` 的调用方仍必须处理 rejection（`void done.catch(() => {})`）：
+   * `onError` 只是上报渠道，并不会替 `done` 挂 handler。
+   */
   readonly done: Promise<string>;
   /** Text accumulated so far. Safe to read mid-stream. */
   readonly text: string;
@@ -107,13 +112,17 @@ export async function collectAI(
   const forward = () => controller.abort();
   signal?.addEventListener('abort', forward, { once: true });
 
+  let text = '';
   try {
-    let text = '';
     for await (const chunk of provider.stream(request, controller.signal)) {
       if (controller.signal.aborted) break;
       text += chunk;
     }
     return text;
+  } catch (error) {
+    // 与 runAITask 对齐：abort 是结果而不是失败，保留已经到达的文本。
+    if (isAbortError(error) || controller.signal.aborted) return text;
+    throw error;
   } finally {
     // A caller-owned signal outlives this call; without this it collects one
     // dead listener per invocation.

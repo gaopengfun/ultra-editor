@@ -39,6 +39,7 @@ let contextAvailable: boolean;
 let canvasSize: { width: number; height: number } | undefined;
 let exported: Blob | null;
 let exportedType: string | undefined;
+let exportedQuality: number | undefined;
 let source: Blob;
 let imageWidth: number;
 let imageHeight: number;
@@ -54,6 +55,7 @@ beforeEach(() => {
   source = new Blob(['bytes'], { type: 'image/png' });
   exported = new Blob(['encoded'], { type: 'image/png' });
   exportedType = undefined;
+  exportedQuality = undefined;
 
   vi.stubGlobal('Image', FakeImage);
   vi.spyOn(URL, 'createObjectURL').mockReturnValue(OBJECT_URL);
@@ -64,8 +66,9 @@ beforeEach(() => {
     canvasSize = { width: this.width, height: this.height };
     return contextAvailable ? (context as unknown as CanvasRenderingContext2D) : null;
   });
-  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback, type) => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback, type, quality) => {
     exportedType = type;
+    exportedQuality = quality;
     callback(exported);
   });
 });
@@ -120,6 +123,28 @@ describe('transformImage', () => {
     expect(URL.revokeObjectURL).toHaveBeenCalledWith(OBJECT_URL);
   });
 
+  it('re-encodes a JPEG source as JPEG rather than inflating it to PNG', async () => {
+    // 手机照片是 JPEG。重编码成 PNG 会把 12MP 照片做成 15–30MB，直接撞上传
+    // 体积上限，让旋转/裁切整条路径失败。
+    const jpeg = new Blob(['bytes'], { type: 'image/jpeg' });
+    await transformImage('https://cdn.test/photo.jpg', {}, async () => jpeg);
+
+    expect(exportedType).toBe('image/jpeg');
+  });
+
+  it('keeps PNG for a source that may carry transparency', async () => {
+    await transformImage(SRC, {}, async () => source);
+
+    expect(exportedType).toBe('image/png');
+  });
+
+  it('honours an explicit output type and quality', async () => {
+    await transformImage(SRC, { type: 'image/webp', quality: 0.5 }, async () => source);
+
+    expect(exportedType).toBe('image/webp');
+    expect(exportedQuality).toBe(0.5);
+  });
+
   it('falls back to the raw src when the source cannot be fetched', async () => {
     const fetchImage = vi.fn(() => Promise.reject(new Error('cors')));
     await transformImage(SRC, {}, fetchImage);
@@ -155,6 +180,42 @@ describe('transformImage', () => {
 
     expect(canvasSize).toEqual({ width: 10, height: 8 });
     expect(context.drawImage).toHaveBeenCalledWith(expect.anything(), 5, 6, 10, 8, -5, -4, 10, 8);
+  });
+
+  it('clamps a crop box that runs past the natural image bounds', async () => {
+    await transformImage(
+      SRC,
+      { crop: { left: 30, top: 10, width: 20, height: 20 } },
+      async () => source
+    );
+
+    // 原图 40×20：从 (30,10) 起最多只剩 10×10。
+    expect(canvasSize).toEqual({ width: 10, height: 10 });
+    expect(context.drawImage).toHaveBeenCalledWith(
+      expect.anything(),
+      30,
+      10,
+      10,
+      10,
+      -5,
+      -5,
+      10,
+      10
+    );
+  });
+
+  it('rejects a crop box with no area or non-finite coordinates', async () => {
+    const invalid = [
+      { left: 0, top: 0, width: 0, height: 10 },
+      { left: 0, top: 0, width: 10, height: -1 },
+      { left: Number.NaN, top: 0, width: 10, height: 10 },
+      { left: 40, top: 0, width: 10, height: 10 }
+    ];
+    for (const crop of invalid) {
+      await expect(transformImage(SRC, { crop }, async () => source)).rejects.toThrow(
+        'crop-invalid'
+      );
+    }
   });
 
   it.each([

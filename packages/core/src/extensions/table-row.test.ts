@@ -42,7 +42,16 @@ function layout(row: Element, top: number, height: number) {
 }
 
 function mouse(target: EventTarget, type: string, clientY = 0) {
-  target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientY }));
+  target.dispatchEvent(
+    new MouseEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      clientY,
+      // 真实的按下/拖动事件 buttons 为 1，松开为 0。插件靠它识别「在窗口外
+      // 松开、document 没收到 mouseup」的残留拖拽。
+      buttons: type === 'mouseup' ? 0 : 1
+    })
+  );
 }
 
 let editor: Editor;
@@ -132,6 +141,42 @@ describe('ResizableTableRow drag', () => {
     mouse(document, 'mouseup', -500);
 
     expect(editor.getHTML()).toContain('height: 24px');
+  });
+
+  it('leaves an automatic row height alone on a click without a drag', () => {
+    const [first] = rows();
+    layout(first, 0, 40);
+
+    mouse(first, 'mousedown', 40);
+    mouse(document, 'mouseup', 40);
+
+    // 单击只清预览：把自动行高固化成内联值，还会顺带产生一步撤销。
+    expect(editor.getHTML()).not.toContain('height:');
+    expect(editor.can().undo()).toBe(false);
+  });
+
+  it('ends a drag whose mouseup was lost outside the window', () => {
+    const [first] = rows();
+    layout(first, 0, 40);
+
+    mouse(first, 'mousedown', 40);
+    // 在窗口外松开后 document 收不到 mouseup；回到页面只移动鼠标时 buttons 为 0。
+    document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientY: 90, buttons: 0 }));
+
+    expect(editor.view.dom.classList.contains('ue-row-resizing')).toBe(false);
+    expect(editor.getHTML()).not.toContain('height:');
+  });
+
+  it('ends a drag when the window loses focus', () => {
+    const [first] = rows();
+    layout(first, 0, 40);
+
+    mouse(first, 'mousedown', 40);
+    mouse(document, 'mousemove', 90);
+    window.dispatchEvent(new Event('blur'));
+
+    expect(editor.view.dom.classList.contains('ue-row-resizing')).toBe(false);
+    expect(editor.getHTML()).not.toContain('height:');
   });
 
   it('marks the resizing editor while the pointer is down', () => {

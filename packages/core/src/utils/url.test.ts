@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isSafeImageUrl, isSafeLinkUrl } from './url';
+import { MAX_DATA_IMAGE_CHARS, isSafeImageUrl, isSafeLinkUrl } from './url';
 
 // Built explicitly: raw control characters in a test file are invisible to a
 // reviewer and get mangled by tooling.
@@ -16,6 +16,17 @@ describe('isSafeLinkUrl', () => {
     expect(isSafeLinkUrl('mailto:a@b.com')).toBe(true);
     expect(isSafeLinkUrl('/relative/path')).toBe(true);
     expect(isSafeLinkUrl('#anchor')).toBe(true);
+  });
+
+  it('accepts the extra protocols the editor Link extension allows', () => {
+    // Tiptap Link 默认放行这些协议。解析器若只认 http/https/mailto/tel，编辑器
+    // 里能建的 ftp 链接切到源码模式再回来就会退化成字面文本。
+    expect(isSafeLinkUrl('ftp://example.com/a')).toBe(true);
+    expect(isSafeLinkUrl('ftps://example.com/a')).toBe(true);
+    expect(isSafeLinkUrl('callto:123')).toBe(true);
+    expect(isSafeLinkUrl('sms:123')).toBe(true);
+    expect(isSafeLinkUrl('cid:abc')).toBe(true);
+    expect(isSafeLinkUrl('xmpp:a@b')).toBe(true);
   });
 
   it('rejects scripting schemes, including obfuscated ones', () => {
@@ -53,6 +64,15 @@ describe('isSafeImageUrl', () => {
   it('rejects a data URL that is not actually an image', () => {
     expect(isSafeImageUrl('data:text/html;base64,PHNjcmlwdD4=')).toBe(false);
     expect(isSafeImageUrl('javascript:alert(1)')).toBe(false);
+  });
+
+  it('rejects an image data URL above the size ceiling', () => {
+    // data URL 不受上传体积上限约束；不限长的话，粘贴一段几十 MB 的 base64 就能
+    // 让每次序列化复制整串、把标签页拖到 OOM。
+    const atLimit = 'data:image/png;base64,' + 'A'.repeat(MAX_DATA_IMAGE_CHARS - 22);
+    const overLimit = atLimit + 'A';
+    expect(isSafeImageUrl(atLimit)).toBe(true);
+    expect(isSafeImageUrl(overLimit)).toBe(false);
   });
 });
 

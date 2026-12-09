@@ -274,6 +274,32 @@ describe('collectAI', () => {
     expect(await collectAI(cut, request, controller.signal)).toBe('kept');
   });
 
+  it('treats an AbortError from the provider as an outcome, keeping partial text', async () => {
+    // fetch 在内建 provider 里以 AbortError reject；collectAI 若不像 runAITask 那样
+    // 吞掉它，已经收到的部分文本会被整段丢弃。
+    const controller = new AbortController();
+    const cut: AIProvider = {
+      async *stream() {
+        yield 'kept';
+        controller.abort();
+        throw new AIAbortError();
+      }
+    };
+
+    await expect(collectAI(cut, request, controller.signal)).resolves.toBe('kept');
+  });
+
+  it('rethrows a genuine provider failure', async () => {
+    const failing: AIProvider = {
+      async *stream() {
+        yield 'partial';
+        throw new Error('boom');
+      }
+    };
+
+    await expect(collectAI(failing, request)).rejects.toThrow('boom');
+  });
+
   it('unsubscribes from the caller-owned signal, which outlives the call', async () => {
     // The signal belongs to the caller and is often reused; leaving the listener
     // on would pile up one dead entry per invocation.

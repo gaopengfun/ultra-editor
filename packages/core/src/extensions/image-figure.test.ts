@@ -514,6 +514,24 @@ describe('ImageFigure node view guards', () => {
     return view;
   }
 
+  it('keeps the library default minimum height when only a width is configured', () => {
+    const editor = makeEditor('<img src="/a.png">');
+    const nodeView = detachedNodeView(editor);
+
+    // DEFAULT_IMAGE_RESIZE 只设了 minWidth。把 height: undefined 传进库里会覆盖
+    // 它自己的默认值 8，非等比缩放时高度变成 NaN。
+    expect(nodeView.minSize).toEqual({ width: 60, height: 8 });
+  });
+
+  it('honours an explicit minimum height', () => {
+    const editor = makeEditor('<img src="/a.png">', {
+      resize: { ...DEFAULT_IMAGE_RESIZE, minHeight: 40 }
+    });
+    const nodeView = detachedNodeView(editor);
+
+    expect(nodeView.minSize).toEqual({ width: 60, height: 40 });
+  });
+
   it('commits nothing when the image is no longer in the document', () => {
     const editor = makeEditor('<img src="/a.png" width="200" height="100">');
     const nodeView = detachedNodeView(editor);

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { defineComponent, nextTick, ref } from 'vue';
 import { useFloating, type FloatingAnchor } from './useFloating';
+import { pop, push } from './useOverlayStack';
 
 // jsdom has no layout: every element measures 0×0 unless it is told otherwise.
 function surface(width = 200, height = 100) {
@@ -26,9 +27,10 @@ function mountFloating(
     element?: HTMLElement | null;
     closeOnScroll?: boolean;
     inside?: () => Element | null;
+    initiallyVisible?: boolean;
   } = {}
 ) {
-  const visible = ref(false);
+  const visible = ref(options.initiallyVisible ?? false);
   const anchor = ref<FloatingAnchor>({ x: 0, y: 0 });
   const close = vi.fn();
   let floating!: ReturnType<typeof useFloating>;
@@ -185,6 +187,37 @@ describe('useFloating', () => {
 
     press(window, 'Escape');
     expect(floating.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('binds and places when it mounts already visible', async () => {
+    // watcher 只在 visible 变化时触发；宿主预开菜单（初次挂载即 visible）时
+    // 不补一次，监听和定位都不会发生。
+    const floating = mountFloating({ initiallyVisible: true });
+    await settle();
+
+    expect(floating.position.value).toEqual({ left: 8, top: 8 });
+
+    press(window, 'Escape');
+    expect(floating.close).toHaveBeenCalledTimes(1);
+
+    floating.wrapper.unmount();
+  });
+
+  it('yields Escape to a newer overlay instead of closing underneath it', async () => {
+    // 菜单和 AI 面板都在 window 捕获阶段监听 Escape。没有仲裁时，一次按键会既
+    // 关掉菜单又丢弃面板里的生成。
+    const floating = mountFloating();
+    await open(floating);
+
+    push('newer-overlay');
+    press(window, 'Escape');
+    expect(floating.close).not.toHaveBeenCalled();
+
+    pop('newer-overlay');
+    press(window, 'Escape');
+    expect(floating.close).toHaveBeenCalledTimes(1);
+
+    floating.wrapper.unmount();
   });
 
   it('lets an Escape inside a flyout close the flyout, not the surface underneath', async () => {

@@ -1,5 +1,24 @@
-const SAFE_LINK_PROTOCOLS = ['http:', 'https:', 'mailto:', 'tel:'];
+// 与 Tiptap Link 扩展的默认协议列表保持一致：编辑器能建的链接，源码模式
+// 也必须读得回来。
+const SAFE_LINK_PROTOCOLS = [
+  'http:',
+  'https:',
+  'ftp:',
+  'ftps:',
+  'mailto:',
+  'tel:',
+  'callto:',
+  'sms:',
+  'cid:',
+  'xmpp:'
+];
 const SAFE_IMAGE_PROTOCOLS = ['http:', 'https:', 'data:', 'blob:'];
+
+/**
+ * Base64 是二进制的约 4/3 倍。8M 字符对应约 6MB 图像，略高于默认 5MB 上传上限；
+ * 再大的 data URL 只可能来自粘贴或未清洗的旧数据，序列化代价不成比例。
+ */
+export const MAX_DATA_IMAGE_CHARS = 8 * 1024 * 1024;
 
 const SPACE = 0x20;
 const DEL = 0x7f;
@@ -51,6 +70,7 @@ export function isSafeImageUrl(url: string): boolean {
   if (protocol === null) return true;
   if (!SAFE_IMAGE_PROTOCOLS.includes(protocol)) return false;
   if (protocol === 'data:') {
+    if (url.length > MAX_DATA_IMAGE_CHARS) return false;
     return /^data:image\/[a-z0-9.+-]+[;,]/i.test(forProtocolDetection(url));
   }
   return true;

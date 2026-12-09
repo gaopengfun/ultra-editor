@@ -123,7 +123,7 @@ function decodeEntities(text: string, frozen: Frozen): string {
   });
 }
 
-const BACKSLASH_ESCAPE = /\\([\\`*_{}[\]()#+\-.!>~|])/g;
+const BACKSLASH_ESCAPE = /\\([\\`*_{}[\]()#+\-.!>~|:])/g;
 
 /**
  * 从左到右一趟替换所有代码段。
@@ -183,8 +183,9 @@ function replaceCodeSpans(text: string, frozen: Frozen): string {
     const closerRun = runs[closer];
     const body = text.slice(run.start + run.length, closerRun.start);
     // 两侧各一个空格是分隔符而不是内容——正因如此，代码段里才能放字面反引号。
+    // 但全空白的代码段不能被剥，否则内容会变短（`   ` 只剩一个空格）。
     const inner =
-      body.length > 2 && body.startsWith(' ') && body.endsWith(' ') ? body.slice(1, -1) : body;
+      body.startsWith(' ') && body.endsWith(' ') && body.trim() !== '' ? body.slice(1, -1) : body;
     out += text.slice(cursor, run.start) + frozen.add(`<code>${escapeHTML(inner)}</code>`);
     cursor = closerRun.start + closerRun.length;
     index = closer + 1;
@@ -364,20 +365,15 @@ function emphasize(escaped: string): string {
     delimiters: ['~~'],
     wrap: (inner) => `<s>${inner}</s>`
   });
-  // Longest delimiter first. Left to the `**` and `*` rules in sequence,
-  // `***both***` closes the outer tag before the inner one and emits
-  // overlapping markup that no HTML parser will read back the way it looks.
+  // Underscores keep their word-boundary rules, which is why they stay in
+  // separate passes: `_` must not turn `snake_case_name` into italics.
   text = applyEmphasis(text, {
-    delimiters: ['***', '___'],
+    delimiters: ['___'],
     wrap: (inner) => `<em><strong>${inner}</strong></em>`
   });
   text = applyEmphasis(text, {
-    delimiters: ['**', '__'],
+    delimiters: ['__'],
     wrap: (inner) => `<strong>${inner}</strong>`
-  });
-  text = applyEmphasis(text, {
-    delimiters: ['*'],
-    wrap: (inner) => `<em>${inner}</em>`
   });
   // A lone `_` only opens emphasis at a word boundary, so `snake_case_name`
   // stays a word rather than becoming italics with a stray underscore.
@@ -387,8 +383,88 @@ function emphasize(escaped: string): string {
     canClose: (source, at) => at + 1 >= source.length || !WORD_CHAR.test(source[at + 1]),
     wrap: (inner) => `<em>${inner}</em>`
   });
+  text = applyStarEmphasis(text);
   // Two trailing spaces: GFM's hard break.
   return text.replace(/ {2,}\n/g, '<br>');
+}
+
+/** One run of `*` delimiters, and the tags a match hangs on it. */
+interface StarRun {
+  /** Delimiters still unconsumed; the leftovers print literally. */
+  length: number;
+  canOpen: boolean;
+  canClose: boolean;
+  /** Opening tags, outermost first (a later match wraps an earlier one). */
+  openTags: string[];
+  /** Closing tags, innermost first. */
+  closeTags: string[];
+}
+
+/**
+ * Pair `*` delimiter runs the way CommonMark does.
+ *
+ * The old code ran `***`, `**` and `*` as three independent passes. That made
+ * adjacent runs from different nodes ambiguous: the serializer emits `**a**`
+ * and `*b*` side by side as `**a***b*`, and the `***` pass then reads the
+ * shared boundary as one triple run, turning `b` into `em > strong`. Treating
+ * a maximal run as one unit and consuming from whichever side the neighbour
+ * needs keeps `**a***b***c**` reading as strong / em / strong.
+ *
+ * Runs are matched with a stack of openers. Every match consumes at least one
+ * delimiter from the closer, and an exhausted opener is popped for good, so
+ * the whole scan is linear — the same guarantee the failed `**kwargs` case
+ * relies on.
+ */
+function applyStarEmphasis(text: string): string {
+  const texts: string[] = [];
+  const runs: StarRun[] = [];
+  let cursor = 0;
+  for (let at = 0; at < text.length; at += 1) {
+    if (text[at] !== '*') continue;
+    let end = at;
+    while (text[end] === '*') end += 1;
+    const before = at > 0 ? text[at - 1] : '';
+    const after = end < text.length ? text[end] : '';
+    texts.push(text.slice(cursor, at));
+    runs.push({
+      length: end - at,
+      // CommonMark's flanking rules reduce to these checks for `*`.
+      canOpen: after !== '' && !/\s/.test(after),
+      canClose: before !== '' && !/\s/.test(before),
+      openTags: [],
+      closeTags: []
+    });
+    cursor = end;
+    at = end - 1;
+  }
+  texts.push(text.slice(cursor));
+
+  const openers: number[] = [];
+  for (let index = 0; index < runs.length; index += 1) {
+    const run = runs[index];
+    while (run.canClose && run.length > 0 && openers.length > 0) {
+      const opener = runs[openers[openers.length - 1]];
+      const use = opener.length >= 2 && run.length >= 2 ? 2 : 1;
+      const tag = use === 2 ? 'strong' : 'em';
+      // A later match is the outer one: its tag goes before the earlier open
+      // and after the earlier close.
+      opener.openTags.unshift(`<${tag}>`);
+      run.closeTags.push(`</${tag}>`);
+      opener.length -= use;
+      run.length -= use;
+      // Exhausted openers are popped here, so the stack never holds a zero run.
+      if (opener.length === 0) openers.pop();
+    }
+    if (run.canOpen && run.length > 0) openers.push(index);
+  }
+
+  let out = texts[0];
+  for (let index = 0; index < runs.length; index += 1) {
+    const run = runs[index];
+    out +=
+      run.closeTags.join('') + '*'.repeat(run.length) + run.openTags.join('') + texts[index + 1];
+  }
+  return out;
 }
 
 /**
@@ -467,9 +543,8 @@ const isBlank = (line: string) => !line.trim();
  * An ordered list only counts when it starts at 1, per CommonMark — otherwise a
  * sentence that happens to wrap onto `2. ` would be cut in half.
  *
- * Thematic breaks are deliberately absent. `---` directly under a line of text is
- * a setext heading underline, which this parser does not implement; breaking the
- * quote there would swap one wrong reading for another rather than fix anything.
+ * Thematic breaks are deliberately absent: breaking the quote there would swap
+ * one wrong reading for another rather than fix anything.
  */
 function endsLazyQuote(line: string): boolean {
   return (
@@ -748,6 +823,20 @@ function blocksToHTML(lines: string[], tight = false): string {
       continue;
     }
 
+    // setext 标题：非空段落后面跟一行 `===`/`---`。必须排在 HR 之前——`---`
+    // 紧跟在段落下方时是标题下划线，不是分隔线。
+    // 下划线至少两个字符：单个 `-`/`=` 保持正文，避免把粘贴里孤零零的列表
+    // 标记误读成标题（仓库既有的「裸标记不打断段落」约定）。
+    const setext = /^ {0,3}(={2,}|-{2,})\s*$/.exec(line);
+    if (setext && buffer.length) {
+      const level = setext[1][0] === '=' ? 1 : 2;
+      const text = buffer.join('\n').trim();
+      buffer = [];
+      pushBlock(`<h${level}>${inlineToHTML(text)}</h${level}>`);
+      index += 1;
+      continue;
+    }
+
     if (HR.test(line)) {
       flush();
       pushBlock('<hr>');
@@ -908,11 +997,13 @@ function blocksToHTML(lines: string[], tight = false): string {
             blockLines = [];
             owner.blocks.push({ kind: 'lines', lines: blockLines });
           }
-          blockLines.push('');
+          // 整段空行一次推进去：逐个消费会让同一段空行被反复向前扫描，
+          // 在空行后接缩进续行时退化成 O(N²)。
+          for (let blank = index; blank < nextAt; blank += 1) blockLines.push('');
           activeIndent = owner.indent;
           activeLines = blockLines;
           trailingBlank = true;
-          index += 1;
+          index = nextAt;
           continue;
         }
         // 空行不结束列表：它只让列表变松散（`- a\n\n- b`）。向前看第一个非空
