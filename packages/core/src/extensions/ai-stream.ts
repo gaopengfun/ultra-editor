@@ -33,7 +33,12 @@ declare module '@tiptap/core' {
     aiStream: {
       /** Open a streaming region at the cursor (or replacing the selection). */
       aiStreamStart: () => ReturnType;
-      /** Render the accumulated text into the streaming region. Idempotent. */
+      /**
+       * Render the accumulated text into the streaming region. Idempotent.
+       *
+       * 每次调用都会重新解析整段累积文本。请用 requestAnimationFrame 合帧、
+       * 每帧最多调用一次——逐 chunk 调用会让长文本退化成 O(N²)。
+       */
       aiStreamSet: (text: string) => ReturnType;
       /** Keep the generated text, as a single undoable step. */
       aiStreamAccept: () => ReturnType;

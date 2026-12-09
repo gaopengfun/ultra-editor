@@ -75,10 +75,20 @@ AI 类命令通过注入的 `ai()` 交回宿主 —— core 自己不渲染任�
 
 ```ts
 editor.commands.aiStreamStart(); // 在光标处开一个生成区（对齐到块边界）
+let frame: number | null = null;
 for await (const chunk of myStream()) {
   accumulated += chunk;
-  editor.commands.aiStreamSet(accumulated); // 幂等，重复渲染累积文本
+  // aiStreamSet 每次都会重新解析整段累积文本；逐 chunk 调用会把长文本拖成
+  // O(N²)。用 requestAnimationFrame 合帧，每帧最多渲染一次。
+  if (frame === null) {
+    frame = requestAnimationFrame(() => {
+      frame = null;
+      editor.commands.aiStreamSet(accumulated);
+    });
+  }
 }
+if (frame !== null) cancelAnimationFrame(frame);
+editor.commands.aiStreamSet(accumulated); // 冲刷最后一帧
 editor.commands.aiStreamAccept(); // 或 aiStreamDiscard()
 ```
 

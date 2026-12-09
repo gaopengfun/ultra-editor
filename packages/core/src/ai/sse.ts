@@ -60,7 +60,8 @@ export async function* readSSE(response: Response, signal: AbortSignal): AsyncGe
         const event = buffer.slice(consumed, match.index);
         consumed = eventSeparator.lastIndex;
         const payload = dataPayload(event);
-        if (payload) yield payload;
+        // abort 后不再吐出本已缓冲的事件：消费方已经不要了。
+        if (payload && !signal.aborted) yield payload;
       }
       if (consumed) buffer = buffer.slice(consumed);
       if (buffer.length > MAX_SSE_EVENT_CHARS) throw new Error('ai-sse-event-too-large');

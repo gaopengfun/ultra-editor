@@ -29,6 +29,22 @@ describe('readSSE', () => {
     expect(out).toEqual(['a', 'b']);
   });
 
+  it('stops yielding buffered events once the signal aborts', async () => {
+    // 一次 read 里可能带多个完整事件；abort 后不应把剩下的都吐出去。
+    const controller = new AbortController();
+    const seen: string[] = [];
+
+    for await (const payload of readSSE(
+      responseOf(['data: a\n\ndata: b\n\n']),
+      controller.signal
+    )) {
+      seen.push(payload);
+      if (seen.length === 1) controller.abort();
+    }
+
+    expect(seen).toEqual(['a']);
+  });
+
   it('reassembles an event split across chunk boundaries', async () => {
     // The `data:` line and its terminating blank line arrive in three reads.
     const out = await collect(readSSE(responseOf(['data: hel', 'lo\n', '\n']), freshSignal()));

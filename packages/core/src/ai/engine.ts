@@ -107,13 +107,17 @@ export async function collectAI(
   const forward = () => controller.abort();
   signal?.addEventListener('abort', forward, { once: true });
 
+  let text = '';
   try {
-    let text = '';
     for await (const chunk of provider.stream(request, controller.signal)) {
       if (controller.signal.aborted) break;
       text += chunk;
     }
     return text;
+  } catch (error) {
+    // 与 runAITask 对齐：abort 是结果而不是失败，保留已经到达的文本。
+    if (isAbortError(error) || controller.signal.aborted) return text;
+    throw error;
   } finally {
     // A caller-owned signal outlives this call; without this it collects one
     // dead listener per invocation.
