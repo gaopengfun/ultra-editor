@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { Editor } from '@tiptap/core';
+import { ReplaceStep } from '@tiptap/pm/transform';
 import { createUltraKit } from '../kit';
 import { aiStreamRange, isAIStreaming, isAIStreamTransaction } from './ai-stream';
 
@@ -75,6 +76,100 @@ describe('AIStream', () => {
     editor.commands.aiStreamAccept();
 
     expect(editor.getHTML()).toContain('<p>第一行<br>第二行</p>');
+  });
+
+  it('opens a new paragraph when the blank-line boundary arrives in a later chunk', () => {
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    editor.commands.aiStreamStart();
+    editor.commands.aiStreamSet('第一段');
+    editor.commands.aiStreamSet('第一段\n\n第二段');
+    editor.commands.aiStreamSet('第一段\n\n第二段继续');
+    editor.commands.aiStreamAccept();
+
+    const html = editor.getHTML();
+    expect(html).toContain('<p>第一段</p>');
+    expect(html).toContain('<p>第二段继续</p>');
+  });
+
+  it('appends within the trailing paragraph instead of re-rendering the region', () => {
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    editor.commands.aiStreamStart();
+
+    const replaced: Array<{ from: number; to: number }> = [];
+    editor.on('transaction', ({ transaction }) => {
+      if (!isAIStreamTransaction(transaction)) return;
+      for (const step of transaction.steps) {
+        if (step instanceof ReplaceStep) replaced.push({ from: step.from, to: step.to });
+      }
+    });
+
+    editor.commands.aiStreamSet('第一段');
+    editor.commands.aiStreamSet('第一段\n\n第二段');
+    editor.commands.aiStreamSet('第一段\n\n第二段继续');
+
+    const last = replaced[replaced.length - 1];
+    // 第三次写入只往最后一段里插内容，不再整段重建；全量实现会替换整个区间。
+    expect(last.to - last.from).toBe(0);
+    expect(editor.getHTML()).toContain('<p>第二段继续</p>');
+  });
+
+  it('turns a blank line split across chunks into a paragraph break', () => {
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    editor.commands.aiStreamStart();
+    // 前一个 chunk 以单个 `\n` 结尾，后一个以 `\n` 开头：拼起来才是段落分隔。
+    editor.commands.aiStreamSet('第一段\n');
+    editor.commands.aiStreamSet('第一段\n\n第二段');
+    editor.commands.aiStreamAccept();
+
+    const html = editor.getHTML();
+    expect(html).toContain('<p>第一段</p>');
+    expect(html).toContain('<p>第二段</p>');
+  });
+
+  it('is a no-op when the same accumulated text arrives twice', () => {
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    editor.commands.aiStreamStart();
+    editor.commands.aiStreamSet('第一段');
+    editor.commands.aiStreamSet('第一段');
+    editor.commands.aiStreamAccept();
+
+    expect(editor.getHTML()).toContain('<p>第一段</p>');
+  });
+
+  it('re-renders only from the last paragraph when a new break arrives', () => {
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    editor.commands.aiStreamStart();
+    editor.commands.aiStreamSet('第一段\n\n第二段');
+    editor.commands.aiStreamSet('第一段\n\n第二段\n\n第三段');
+    editor.commands.aiStreamAccept();
+
+    const html = editor.getHTML();
+    expect(html).toContain('<p>第一段</p>');
+    expect(html).toContain('<p>第二段</p>');
+    expect(html).toContain('<p>第三段</p>');
+  });
+
+  it('keeps appending correctly after a foreign edit shifts the region', () => {
+    editor.commands.setContent('<p>宿主正文</p>');
+    editor.commands.aiStreamStart();
+    editor.commands.aiStreamSet('第一段\n\n第二段');
+    editor.commands.insertContentAt(1, '插');
+    editor.commands.aiStreamSet('第一段\n\n第二段继续');
+    editor.commands.aiStreamAccept();
+
+    const html = editor.getHTML();
+    expect(html).toContain('插宿主正文');
+    expect(html).toContain('<p>第二段继续</p>');
+  });
+
+  it('renders a first chunk that follows an empty one', () => {
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    editor.commands.aiStreamStart();
+    editor.commands.aiStreamSet('');
+    editor.commands.aiStreamSet('第一段');
+    editor.commands.aiStreamAccept();
+
+    expect(editor.getHTML()).toContain('<p>第一段</p>');
   });
 
   it('renders an empty chunk as nothing at all', () => {

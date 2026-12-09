@@ -34,4 +34,4 @@
 
 - `collectAI` 与 `runAITask` 对齐：abort 视为结果并保留部分文本。
 - `readSSE` 在 abort 后不再吐出已缓冲的事件。
-- 文档补充 `aiStreamSet` 的合帧用法，避免逐 chunk 调用退化为 O(N²)。
+- `aiStreamSet` 改为按尾块增量渲染：同一段落内只追加行内内容，段落定型后只重画尾块，逐 chunk 调用不再全量重解析；文档补充合帧用法。

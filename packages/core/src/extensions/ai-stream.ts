@@ -17,6 +17,11 @@ export interface AIStreamRange {
    * 退化为空段落。仅当 `consumedEmptyBlock` 为 true 时存在。
    */
   originalBlock?: { type: string; attrs: Attrs };
+  /**
+   * 上一次渲染的累积文本。流式输出是追加的，下一次只需在尾部增量渲染，
+   * 不必把整篇重新解析一遍。
+   */
+  renderedText?: string;
 }
 
 interface StreamMeta {
@@ -189,18 +194,52 @@ export const AIStream = Extension.create({
           const range = aiStreamRange(state);
           if (!range) return false;
           if (dispatch) {
-            const nodes = text ? textToNodes(text, state.schema) : [];
-            silent(tr).replaceWith(range.from, range.to, nodes);
+            const previous = range.renderedText;
+            // 流式文本是追加的；只有尾块会变，前面的段落已经定型。
+            const appendOnly = previous !== undefined && text.startsWith(previous);
+            const delta = previous === undefined ? text : text.slice(previous.length);
+            // 区间里的节点只由 `textToNodes` 写出来（都是段落）；空区间没有尾块。
+            const hasRegion = range.from < range.to;
+            const boundary = previous?.lastIndexOf('\n\n') ?? -1;
+
+            if (
+              appendOnly &&
+              hasRegion &&
+              !(previous!.endsWith('\n') && delta.startsWith('\n')) &&
+              !delta.includes('\n\n')
+            ) {
+              // 仍在同一段里：只把新增的行内内容接到段尾，代价与 delta 成正比。
+              const inline = textToNodes(delta, state.schema)[0].content;
+              if (inline.size) silent(tr).insert(range.to - 1, inline);
+            } else if (appendOnly && hasRegion && boundary >= 0) {
+              // 当前段落已经定型；只重画它和新增的块，前面的段落不动。
+              const tail = text.slice(boundary + 2);
+              const lastSize = state.doc.resolve(range.to).nodeBefore!.nodeSize;
+              // 走到这里 delta 必非空（要么跨段、要么含空行），tail 不可能为空。
+              silent(tr).replaceWith(
+                range.to - lastSize,
+                range.to,
+                textToNodes(tail, state.schema)
+              );
+            } else {
+              // 首次渲染，或宿主改写了累积文本：整段重画。
+              silent(tr).replaceWith(
+                range.from,
+                range.to,
+                text ? textToNodes(text, state.schema) : []
+              );
+            }
+
             // Take the end from the transaction's own mapping rather than summing
             // node sizes: if ProseMirror adjusts the slice to fit, the mapping is
             // right and the arithmetic is not.
-            const to = tr.mapping.map(range.to, 1);
             tr.setMeta(aiStreamKey, {
               set: {
                 from: range.from,
-                to,
+                to: tr.mapping.map(range.to, 1),
                 consumedEmptyBlock: range.consumedEmptyBlock,
-                originalBlock: range.originalBlock
+                originalBlock: range.originalBlock,
+                renderedText: text
               }
             } satisfies StreamMeta);
           }
@@ -276,7 +315,9 @@ export const AIStream = Extension.create({
               // click's selection change is enough) lands here, and dropping it
               // would make accept/discard forget to restore the swallowed block.
               consumedEmptyBlock: current.consumedEmptyBlock,
-              originalBlock: current.originalBlock
+              originalBlock: current.originalBlock,
+              // 增量渲染的基线同样要跟着区间活下来。
+              renderedText: current.renderedText
             };
           }
         },
