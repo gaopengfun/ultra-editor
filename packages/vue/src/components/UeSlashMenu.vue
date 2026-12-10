@@ -5,6 +5,7 @@ let seq = 0;
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import type { Editor } from '@tiptap/vue-3';
 import UeIcon from './UeIcon.vue';
 import { clampToViewport } from '../composables/useFloating';
 import { pop, push } from '../composables/useOverlayStack';
@@ -30,6 +31,8 @@ const props = defineProps<{
    * 的位置，只有持有 suggestion 的一方能重新量出来；返回 null 表示锚点已经不存在。
    */
   position?: () => { x: number; y: number } | null;
+  /** 焦点留在编辑器里，`aria-activedescendant` 必须挂在编辑器元素上才有效。 */
+  editor?: Editor;
 }>();
 
 const emit = defineEmits<{
@@ -55,6 +58,35 @@ const rows = computed(() =>
 const element = ref<HTMLElement>();
 // 斜杠面板也参与叠放仲裁：它开着时，底下的 AI 面板不能抢走这次 Escape。
 const OVERLAY_ID = `ue-slash-${(seq += 1)}`;
+
+/** 编辑器可能先于本组件销毁，`view` 在那一刻已不可读。 */
+const editorDom = () =>
+  props.editor && !props.editor.isDestroyed ? props.editor.view.dom : undefined;
+
+/** 焦点在编辑器里，combobox 语义只能挂在编辑器 DOM 上。 */
+function clearEditorAria() {
+  const dom = editorDom();
+  if (!dom) return;
+  dom.removeAttribute('aria-controls');
+  dom.removeAttribute('aria-expanded');
+  dom.removeAttribute('aria-activedescendant');
+}
+
+watch(
+  () => [props.visible, props.index, props.items.length] as const,
+  ([visible, index, count]) => {
+    const dom = editorDom();
+    if (!dom) return;
+    if (visible && count > 0) {
+      dom.setAttribute('aria-controls', OVERLAY_ID);
+      dom.setAttribute('aria-expanded', 'true');
+      dom.setAttribute('aria-activedescendant', `${OVERLAY_ID}-${index}`);
+    } else {
+      clearEditorAria();
+    }
+  },
+  { immediate: true }
+);
 const placement = ref({ left: props.x, top: props.y });
 // 锚点先跟随 props；滚动后父级给出的新坐标也落在这里，避免调用方每次重算时
 // 还要经过一次 props 往返才能触发重绘。
@@ -148,6 +180,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  clearEditorAria();
   pop(OVERLAY_ID);
   unbind();
 });
@@ -158,6 +191,7 @@ onBeforeUnmount(() => {
     <div
       v-if="visible"
       ref="element"
+      :id="OVERLAY_ID"
       class="ue-menu ue-slash"
       :style="{ left: placement.left + 'px', top: placement.top + 'px' }"
       role="listbox"

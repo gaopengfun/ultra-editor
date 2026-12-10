@@ -1151,6 +1151,7 @@ defineExpose({
       :items="slash.items"
       :index="slash.index"
       :t="t"
+      :editor="editor"
       :position="slashPosition"
       @select="onSlashSelect"
       @hover="slash.index = $event"

@@ -292,6 +292,31 @@ describe('ImageFigure resize node view', () => {
     expect(remove).toHaveBeenCalledWith('touchmove', expect.any(Function));
   });
 
+  it('adds document touch listeners only while a touch resize is in progress', () => {
+    const add = vi.spyOn(document, 'addEventListener');
+    const remove = vi.spyOn(document, 'removeEventListener');
+    const editor = makeEditor('<img src="/a.png" width="200" height="100">');
+    const touchTypes = (spy: { mock: { calls: ReadonlyArray<readonly unknown[]> } }) =>
+      spy.mock.calls.filter(([type]) => type === 'touchend' || type === 'touchcancel');
+
+    // 节点视图创建时不挂全局触摸监听。
+    expect(touchTypes(add)).toHaveLength(0);
+
+    const handle = container(editor)?.querySelector<HTMLElement>('[data-resize-handle="right"]');
+    touch(handle!, 'touchstart', 300);
+    expect(touchTypes(add).length).toBeGreaterThanOrEqual(2);
+
+    touch(document, 'touchend', 300);
+    // 结束时两头都摘掉（ProseMirror 可能因属性变更重建节点视图，次数按 ≥ 计）。
+    expect(touchTypes(remove).length).toBeGreaterThanOrEqual(2);
+
+    // 第二次拖拽重新挂载，结束后仍然摘干净。
+    const before = touchTypes(add).length;
+    touch(handle!, 'touchstart', 300);
+    touch(document, 'touchcancel', 300);
+    expect(touchTypes(add).length).toBeGreaterThanOrEqual(before + 2);
+  });
+
   it('cancels a live resize and hides handles when the editor becomes read-only', () => {
     const editor = makeEditor('<img src="/a.png" width="200" height="100">');
     const handle = container(editor)?.querySelector<HTMLElement>('[data-resize-handle="right"]');
@@ -562,16 +587,13 @@ describe('ImageFigure node view guards', () => {
     expect(nodeView.onUpdate?.(paragraph, [], DecorationSet.empty)).toBe(false);
   });
 
-  it('unsubscribes the same editor-update listener that it registered', () => {
-    const editor = makeEditor('<img src="/a.png">');
+  it('shares one editor-update listener across image node views', () => {
+    const editor = makeEditor('<p>正文</p>');
     const on = vi.spyOn(editor, 'on');
-    const off = vi.spyOn(editor, 'off');
-    const nodeView = detachedNodeView(editor);
-    const registration = on.mock.calls.find(([event]) => event === 'update');
 
-    expect(registration).toBeDefined();
-    nodeView.destroy();
+    editor.commands.setContent('<img src="/a.png"><img src="/b.png">');
 
-    expect(off).toHaveBeenCalledWith('update', registration?.[1]);
+    // 每张图各挂一个 update 监听会让每次按键的回调数随图片数线性增长。
+    expect(on.mock.calls.filter(([event]) => event === 'update')).toHaveLength(1);
   });
 });
