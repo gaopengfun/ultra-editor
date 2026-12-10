@@ -39,13 +39,13 @@ function backgroundAttribute(fallbackInk?: string) {
   };
 }
 
-export const ColorTableHeader = TableHeader.extend({
+export const ColorTableHeader = /*#__PURE__*/ TableHeader.extend({
   addAttributes() {
     return { ...this.parent?.(), ...backgroundAttribute(HEADER_FALLBACK_INK) };
   }
 });
 
-export const ColorTableCell = TableCell.extend({
+export const ColorTableCell = /*#__PURE__*/ TableCell.extend({
   addAttributes() {
     return { ...this.parent?.(), ...backgroundAttribute() };
   }

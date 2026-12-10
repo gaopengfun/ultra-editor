@@ -41,6 +41,8 @@ export default defineConfig({
         'packages/core/src/index.ts',
         'packages/core/src/ai/index.ts',
         'packages/core/src/extensions/index.ts',
+        // 纯 re-export 入口（`@ultra-editor/core/utils`），与上面几个 barrel 同理。
+        'packages/core/src/utils/index.ts',
         'packages/vue/src/index.ts',
         'packages/vue/src/types.ts'
       ],

@@ -161,6 +161,7 @@ onBeforeUnmount(() => {
       class="ue-menu ue-slash"
       :style="{ left: placement.left + 'px', top: placement.top + 'px' }"
       role="listbox"
+      :aria-activedescendant="items.length ? `${OVERLAY_ID}-${index}` : undefined"
     >
       <p v-if="!items.length" class="ue-menu__empty">{{ t('slash.empty') }}</p>
 
@@ -172,6 +173,7 @@ onBeforeUnmount(() => {
           type="button"
           class="ue-menu__item"
           role="option"
+          :id="`${OVERLAY_ID}-${row.index}`"
           :aria-selected="row.index === index"
           :class="{ 'is-highlighted': row.index === index }"
           @mouseenter="emit('hover', row.index)"

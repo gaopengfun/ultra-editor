@@ -29,6 +29,12 @@ const entries = [
     exportName: 'createLeanUltraKit'
   },
   {
+    name: 'core utils',
+    esm: 'packages/core/dist/utils/index.js',
+    cjs: 'packages/core/dist/utils/index.cjs',
+    exportName: 'isBrowser'
+  },
+  {
     name: 'Vue',
     esm: 'packages/vue/dist/index.js',
     cjs: 'packages/vue/dist/index.cjs',
@@ -47,32 +53,46 @@ for (const entry of entries) {
 }
 
 // 每个公开子路径都必须通过 `exports` 解析，而不能只是从脚本猜出来的路径加载。
-// 缺失或改名的键会在这里、发布之前就失败。
-for (const specifier of [
-  '@ultra-editor/core',
-  '@ultra-editor/core/lean',
-  '@ultra-editor/core/providers/openai',
-  '@ultra-editor/core/providers/anthropic',
-  '@ultra-editor/core/styles.css',
-  '@ultra-editor/core/content.css',
-  '@ultra-editor/vue'
-]) {
-  await exists(fromConsumer.resolve(specifier));
-}
-
-// 每个 `exports` 目标——包括 `types` 条件——都必须存在。
-async function assertExportTargets(packageDir) {
+// 子路径清单直接从 `exports` 派生：新增 provider 却漏掉 `exports` 键时，
+// 硬编码列表是发现不了的。
+const packages = ['packages/core', 'packages/vue'];
+const packageExports = new Map();
+for (const packageDir of packages) {
   const pkg = JSON.parse(await readFile(resolve(root, packageDir, 'package.json'), 'utf8'));
-  const check = async (target) => {
-    if (typeof target === 'string') await exists(resolve(root, packageDir, target));
-  };
-  for (const value of Object.values(pkg.exports)) {
-    if (typeof value === 'string') await check(value);
-    else for (const target of Object.values(value)) await check(target);
+  packageExports.set(packageDir, pkg.exports);
+}
+for (const [packageDir, exportsMap] of packageExports) {
+  const name = JSON.parse(await readFile(resolve(root, packageDir, 'package.json'), 'utf8')).name;
+  for (const key of Object.keys(exportsMap)) {
+    const specifier = key === '.' ? name : `${name}${key.slice(1)}`;
+    await exists(fromConsumer.resolve(specifier));
   }
 }
-await assertExportTargets('packages/core');
-await assertExportTargets('packages/vue');
+
+// 每个 `exports` 目标——包括嵌套的 `types` / `default` 条件——都必须存在。
+async function assertExportTargets(packageDir) {
+  const check = async (target) => {
+    if (typeof target === 'string') await exists(resolve(root, packageDir, target));
+    else for (const nested of Object.values(target)) await check(nested);
+  };
+  for (const value of Object.values(packageExports.get(packageDir))) {
+    if (typeof value === 'string') await exists(resolve(root, packageDir, value));
+    else await check(value);
+  }
+}
+for (const packageDir of packages) await assertExportTargets(packageDir);
+
+// CJS 的 TS 消费者按 `require.types` 取声明；指回 `.d.ts` 会被当成 ESM
+// （TS1479），所以每个带 `require` 条件的入口都必须有 `.d.cts`。
+for (const [packageDir, exportsMap] of packageExports) {
+  for (const [key, value] of Object.entries(exportsMap)) {
+    if (typeof value !== 'object' || !value.require) continue;
+    assert.ok(
+      String(value.require.types ?? '').endsWith('.d.cts'),
+      `${packageDir}${key.slice(1)} require.types must point at a .d.cts file`
+    );
+  }
+}
 
 // 根 `engines` 只约束仓库自身的开发环境；消费者安装时读到的是各发布包自己的
 // `package.json`，所以两个发布包必须各自声明同一 Node 范围，否则发布后形同虚设。

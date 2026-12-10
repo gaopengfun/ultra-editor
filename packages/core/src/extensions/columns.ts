@@ -22,7 +22,7 @@ export interface ColumnBlockOptions {
 }
 
 /** A single card. Not in the `block` group, so it can only exist inside a columnBlock. */
-export const Column = TiptapNode.create({
+export const Column = /*#__PURE__*/ TiptapNode.create({
   name: 'column',
   content: 'block+',
   isolating: true,
@@ -47,7 +47,7 @@ const ICON = {
  * toolbar for add / remove / delete, drawn by the node view so it never leaks
  * into the serialised HTML.
  */
-export const ColumnBlock = TiptapNode.create<ColumnBlockOptions>({
+export const ColumnBlock = /*#__PURE__*/ TiptapNode.create<ColumnBlockOptions>({
   name: 'columnBlock',
   group: 'block',
   content: `column{${MIN_COLUMNS},${MAX_COLUMNS}}`,

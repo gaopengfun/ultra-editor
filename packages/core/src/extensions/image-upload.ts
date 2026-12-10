@@ -73,7 +73,7 @@ interface UploadPluginState {
   decorations: DecorationSet;
 }
 
-const uploadKey = new PluginKey<UploadPluginState>('ueImageUpload');
+const uploadKey = /*#__PURE__*/ new PluginKey<UploadPluginState>('ueImageUpload');
 
 /**
  * 每个编辑器实例的上传队列，存在插件闭包里而不是事务 meta 里。
@@ -83,7 +83,7 @@ const uploadKey = new PluginKey<UploadPluginState>('ueImageUpload');
  * 导致上传根本不启动。`view.update` 也不保证一个 tick 只跑一次（setEditable /
  * setOptions 会连续触发），所以队列必须“读取即失效”，不能留在 state 里被重复消费。
  */
-const uploadQueues = new WeakMap<Editor, UploadRequest[]>();
+const uploadQueues = /*#__PURE__*/ new WeakMap<Editor, UploadRequest[]>();
 
 /**
  * 同一个文档位置上的上传批次按照**发起顺序**串行 flush。
@@ -108,10 +108,10 @@ interface SlotChain {
   pending: number;
 }
 
-const uploadSlots = new WeakMap<EditorView, SlotChain[]>();
+const uploadSlots = /*#__PURE__*/ new WeakMap<EditorView, SlotChain[]>();
 
 /** 视图销毁时需要放行的批次闸门，避免残留的链永久挂起。 */
-const viewGates = new WeakMap<EditorView, Set<() => void>>();
+const viewGates = /*#__PURE__*/ new WeakMap<EditorView, Set<() => void>>();
 
 function uploadQueue(editor: Editor): UploadRequest[] {
   let queue = uploadQueues.get(editor);
@@ -158,7 +158,7 @@ function imagesFromFileList(list: FileList | undefined): File[] {
  * The placeholder is a decoration, not a node, so an upload that fails or gets
  * abandoned leaves no debris in the document and never enters the undo history.
  */
-export const ImageUpload = Extension.create<ImageUploadOptions>({
+export const ImageUpload = /*#__PURE__*/ Extension.create<ImageUploadOptions>({
   name: 'imageUpload',
 
   addOptions() {

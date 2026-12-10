@@ -41,7 +41,7 @@ function alignContainer(container: HTMLElement, align: string | null): void {
  * `<figure>` / `data-align` on render and parsed back out, so the serialised
  * HTML stays semantic instead of carrying editor-only bookkeeping.
  */
-export const ImageFigure = Image.extend({
+export const ImageFigure = /*#__PURE__*/ Image.extend({
   addAttributes() {
     return {
       ...this.parent?.(),

@@ -120,7 +120,84 @@ describe('UeGridPicker', () => {
     await trigger().trigger('click');
 
     expect(cells()).toHaveLength(5);
-    expect(grid()?.getAttribute('style')).toContain('repeat(5, 16px)');
+    expect(grid()?.getAttribute('style')).toContain('repeat(5, 24px)');
+  });
+
+  it('moves focus into the grid and walks it with the keyboard', async () => {
+    render({ rows: 2, cols: 3 });
+    await trigger().trigger('click');
+    await nextTick();
+
+    // 打开即聚焦第一个格子，且 Tab 序列里只有一个格子。
+    expect(document.activeElement).toBe(cells()[0]);
+    expect(cells().filter((cell) => cell.getAttribute('tabindex') === '0')).toHaveLength(1);
+
+    cells()[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    expect(document.activeElement).toBe(cells()[1]);
+    cells()[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    expect(document.activeElement).toBe(cells()[4]);
+    cells()[4].dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    expect(document.activeElement).toBe(cells()[3]);
+  });
+
+  it('walks up, to the row end, and closes on Escape or Tab', async () => {
+    render({ rows: 2, cols: 3 });
+    await trigger().trigger('click');
+    await nextTick();
+
+    cells()[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    expect(document.activeElement).toBe(cells()[3]);
+    cells()[3].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    expect(document.activeElement).toBe(cells()[0]);
+    cells()[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    expect(document.activeElement).toBe(cells()[2]);
+    cells()[2].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    expect(document.activeElement).toBe(cells()[1]);
+    // 不归它管的键原样放行。
+    cells()[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(document.activeElement).toBe(cells()[1]);
+
+    // 真实聚焦（Tab 进入网格）也要预览对应尺寸。
+    cells()[3].focus();
+    await nextTick();
+    expect(caption()).toBe('2 × 1');
+
+    cells()[3].dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await nextTick();
+    expect(panel()).toBeNull();
+    expect(document.activeElement).toBe(trigger().element);
+  });
+
+  it('closes before focus leaves the panel with Tab', async () => {
+    render({ rows: 2, cols: 2 });
+    await trigger().trigger('click');
+    await nextTick();
+
+    cells()[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    await nextTick();
+    expect(panel()).toBeNull();
+  });
+
+  it('picks the focused cell with Enter', async () => {
+    render({ rows: 2, cols: 2 });
+    await trigger().trigger('click');
+    await nextTick();
+
+    cells()[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    cells()[1].click();
+    await nextTick();
+
+    expect(wrapper.emitted('pick')).toEqual([[{ rows: 1, cols: 2 }]]);
+    expect(document.activeElement).toBe(trigger().element);
+  });
+
+  it('exposes the trigger as a dialog popup', async () => {
+    render();
+    expect(trigger().attributes('aria-haspopup')).toBe('dialog');
+    expect(trigger().attributes('aria-expanded')).toBe('false');
+
+    await trigger().trigger('click');
+    expect(trigger().attributes('aria-expanded')).toBe('true');
   });
 
   it('lays out a rows × cols matrix when both bounds are given', async () => {

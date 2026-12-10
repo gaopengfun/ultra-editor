@@ -34,7 +34,7 @@ function canRepresent(html: string, features: MarkdownPasteFeatures): boolean {
   );
 }
 
-export const markdownPasteKey = new PluginKey('ueMarkdownPaste');
+export const markdownPasteKey = /*#__PURE__*/ new PluginKey('ueMarkdownPaste');
 
 /**
  * Turn pasted Markdown into rich content.
@@ -46,7 +46,7 @@ export const markdownPasteKey = new PluginKey('ueMarkdownPaste');
  * because it contained an asterisk is a worse failure than pasting a heading as
  * literal `# text`, which the author can fix in one keystroke.
  */
-export const MarkdownPaste = Extension.create<MarkdownPasteOptions>({
+export const MarkdownPaste = /*#__PURE__*/ Extension.create<MarkdownPasteOptions>({
   name: 'markdownPaste',
 
   addOptions() {

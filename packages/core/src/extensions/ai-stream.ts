@@ -29,7 +29,7 @@ interface StreamMeta {
   clear?: true;
 }
 
-const aiStreamKey = new PluginKey<AIStreamRange | null>('ueAiStream');
+const aiStreamKey = /*#__PURE__*/ new PluginKey<AIStreamRange | null>('ueAiStream');
 
 export const AI_STREAM_TRANSACTION_META = 'ueAiStreamTransaction';
 
@@ -178,7 +178,7 @@ function replacesWholeDoc(tr: Transaction, oldDoc: ProseMirrorNode): boolean {
  * accepted one is a single Ctrl-Z away — rather than a hundred of them, one per
  * streamed chunk.
  */
-export const AIStream = Extension.create({
+export const AIStream = /*#__PURE__*/ Extension.create({
   name: 'aiStream',
 
   addCommands() {

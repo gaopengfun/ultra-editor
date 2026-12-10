@@ -30,9 +30,14 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     },
     "./package.json": "./package.json"
   },
@@ -43,7 +48,7 @@
   "scripts": {
     "build": "vite build && pnpm build:types",
     "watch": "node ../../scripts/watch.mjs vue-tsc",
-    "build:types": "vue-tsc -p tsconfig.build.json",
+    "build:types": "vue-tsc -p tsconfig.build.json && node ../../scripts/fix-declarations.mjs dist",
     "type-check": "vue-tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

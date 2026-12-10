@@ -39,6 +39,13 @@ npm view @ultra-editor/vue version
 
 - `concurrency` 保证同一时间只有一个 Release 在跑，避免并发改版本号。
 
+### 1.1 类型声明与双格式产物
+
+- `tsc` / `vue-tsc` 只负责产出逐文件声明；`scripts/fix-declarations.mjs` 在 `build:types` 末尾补相对导入扩展名、把 `.vue` 声明改名，并生成 `.d.cts` 副本。
+- `exports` 的 `import` 条件指向 `.d.ts`，`require` 条件指向 `.d.cts`：包是 `"type": "module"`，CJS 消费者若解析到 `.d.ts` 会被 TypeScript 判成 ESM（TS1479）。
+- 发布构建关闭 `declarationMap`（映射指向未随包发布的 `src`）；JS sourcemap 自带 `sourcesContent`，调试信息不丢。
+- `pnpm test:dist` 会递归校验 `exports` 的每个 `types` / `default` 目标，并断言 `require.types` 以 `.d.cts` 结尾——新增入口漏配会在这里失败。
+
 ## 2. 一次性配置
 
 ### 2.1 npm 侧

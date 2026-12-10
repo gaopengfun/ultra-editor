@@ -36,20 +36,21 @@
 | `--ue-primary`                | `#5b5bd6`      | `#c4c0ff`       |
 | `--ue-primary-rgb`            | `91 91 214`    | `196 192 255`   |
 | `--ue-on-primary`             | `#ffffff`      | `#23204d`       |
-| `--ue-accent`                 | `#1f7ae0`      | `#7fc4ff`       |
+| `--ue-accent`                 | `#1a6bc4`      | `#7fc4ff`       |
 | `--ue-surface`                | `#ffffff`      | `#16151a`       |
 | `--ue-surface-container`      | `#f4f4f8`      | `#1e1d24`       |
 | `--ue-surface-container-high` | `#ececf2`      | `#26252d`       |
 | `--ue-hover`                  | `primary / 8%` | `primary / 12%` |
 | `--ue-text`                   | `#1c1b1f`      | `#e6e1e9`       |
 | `--ue-text-secondary`         | `#49454f`      | `#cac4d0`       |
-| `--ue-text-muted`             | `#79747e`      | `#948f99`       |
-| `--ue-text-placeholder`       | `#a9a4b3`      | `#6b6673`       |
+| `--ue-text-muted`             | `#6b6673`      | `#948f99`       |
+| `--ue-text-placeholder`       | `#767180`      | `#8a8595`       |
 | `--ue-border`                 | `#e2e2ea`      | `#322f39`       |
 | `--ue-danger`                 | `#d3302f`      | `#ff8a80`       |
 | `--ue-danger-rgb`             | `211 48 47`    | `255 138 128`   |
 | `--ue-code-bg`                | `#1e2233`      | `#0f1220`       |
 | `--ue-code-fg`                | `#e6e6f0`      | 同              |
+| `--ue-code-fg-rgb`            | `230 230 240`  | 同              |
 | `--ue-inline-code`            | `#b5297f`      | `#ff9ad5`       |
 
 ### ⚠️ `--ue-primary-rgb` 必须是**空格分隔**
@@ -143,4 +144,8 @@ background: rgb(var(--ue-primary-rgb) / 8%);
 <article class="ue-content" v-html="article.content"></article>
 ```
 
-编辑器的正文区本身也带 `ue-content` 类 —— **编辑态和阅读态是同一份 CSS**，不会各写一份然后慢慢长歪。
+编辑器的正文区本身也带 `ue-content` 类 —— **编辑态和阅读态是同一份 CSS**，不会各写一份然后慢慢长歪。`.ue-content` 自带 `background: var(--ue-surface)`，只读页在深色主题下也有正确底色；嵌进深色文章流时若想要透明，覆盖这一条即可。
+
+打印时内容样式会自动切换成白底黑字（代码块、表头、分隔线），并隐藏依赖深色底的语言角标。
+
+主题 token 同时声明了 `color-scheme`，深色模式下滚动条、文本选中色等原生部件会跟随。
