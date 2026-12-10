@@ -1,7 +1,8 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 import { mount, type VueWrapper } from '@vue/test-utils';
-import { createTranslator, type SlashItem } from '@ultra-editor/core';
+import { Editor } from '@tiptap/core';
+import { createTranslator, createUltraKit, type SlashItem } from '@ultra-editor/core';
 import UeSlashMenu from './UeSlashMenu.vue';
 
 let wrapper: VueWrapper;
@@ -66,6 +67,30 @@ function render(props: Partial<Record<string, unknown>> = {}, locale: 'zh-CN' | 
 }
 
 describe('UeSlashMenu', () => {
+  it('puts combobox semantics on the editor element', async () => {
+    const element = document.createElement('div');
+    document.body.appendChild(element);
+    const editor = new Editor({ element, content: '<p></p>', extensions: createUltraKit() });
+
+    render({ editor, index: 1 });
+    await nextTick();
+
+    // 焦点留在编辑器里：aria-activedescendant 挂在不聚焦的 listbox 上是无效的。
+    const dom = editor.view.dom;
+    expect(dom.getAttribute('aria-controls')).toBe(menu()?.id);
+    expect(dom.getAttribute('aria-expanded')).toBe('true');
+    expect(dom.getAttribute('aria-activedescendant')).toBe(options()[1].id);
+
+    await wrapper.setProps({ visible: false });
+    await nextTick();
+    expect(dom.hasAttribute('aria-activedescendant')).toBe(false);
+    expect(dom.hasAttribute('aria-controls')).toBe(false);
+    expect(dom.hasAttribute('aria-expanded')).toBe(false);
+
+    wrapper.unmount();
+    editor.destroy();
+  });
+
   it('renders nothing while hidden', () => {
     render({ visible: false });
     expect(menu()).toBeNull();
