@@ -373,6 +373,133 @@ describe('formatting', () => {
   });
 });
 
+describe('keyboard', () => {
+  const buttons = () =>
+    Array.from(document.body.querySelectorAll<HTMLButtonElement>('[data-ue-bubble-button]'));
+  const taskItems = () =>
+    Array.from(document.body.querySelectorAll<HTMLButtonElement>('[data-ue-bubble-task]'));
+  const key = (target: EventTarget, name: string, init: KeyboardEventInit = {}) =>
+    target.dispatchEvent(
+      new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init })
+    );
+
+  it('exposes a toolbar role and a single tab stop', async () => {
+    await select(1, 3);
+
+    expect(bubble()?.getAttribute('role')).toBe('toolbar');
+    expect(bubble()?.getAttribute('aria-label')).toBe('选中文字操作');
+    expect(buttons().filter((button) => button.tabIndex === 0)).toHaveLength(1);
+  });
+
+  it('focuses the toolbar with Alt+F10 and walks it with arrows', async () => {
+    await select(1, 3);
+
+    key(window, 'F10', { altKey: true });
+    expect(document.activeElement).toBe(buttons()[0]);
+
+    key(buttons()[0], 'ArrowRight');
+    expect(document.activeElement).toBe(buttons()[1]);
+    await nextTick();
+    expect(buttons()[1].tabIndex).toBe(0);
+    key(buttons()[1], 'End');
+    expect(document.activeElement).toBe(buttons()[2]);
+    await nextTick();
+    expect(buttons()[2].tabIndex).toBe(0);
+    // 不归工具栏管的键原样放行。
+    key(buttons()[2], 'a');
+    // 未配置 AI：从最后一个按钮继续向右回绕到第一个。
+    key(buttons()[2], 'ArrowRight');
+    expect(document.activeElement).toBe(buttons()[0]);
+    key(buttons()[0], 'ArrowLeft');
+    expect(document.activeElement).toBe(buttons()[2]);
+    key(buttons()[0], 'Home');
+    expect(document.activeElement).toBe(buttons()[0]);
+  });
+
+  it('brings the bubble back once the selection changes after Escape', async () => {
+    await select(1, 3);
+    key(window, 'F10', { altKey: true });
+    key(window, 'Escape');
+    await flush();
+    expect(bubble()).toBeNull();
+
+    // 同一个选区不应被焦点事务叫回来；真正改了选区才恢复。
+    await select(1, 2);
+    expect(bubble()).not.toBeNull();
+  });
+
+  it('leaves the bubble alone on Escape when the editor still owns focus', async () => {
+    await select(1, 3);
+    editor.view.dom.focus();
+
+    key(window, 'Escape');
+    await nextTick();
+
+    // 焦点不在气泡里：这次 Escape 属于编辑器，不能收起气泡。
+    expect(bubble()).not.toBeNull();
+  });
+
+  it('closes on Escape and returns focus to the editor', async () => {
+    await select(1, 3);
+    key(window, 'F10', { altKey: true });
+    expect(document.activeElement).toBe(buttons()[0]);
+
+    key(window, 'Escape');
+    await flush();
+
+    expect(bubble()).toBeNull();
+    expect(document.activeElement).toBe(editor.view.dom);
+  });
+
+  it('walks the AI task list with arrows and returns focus when it closes', async () => {
+    wrapper.unmount();
+    editor.destroy();
+    mountBubble({ hasAI: true });
+    await select(1, 3);
+
+    press(document.body.querySelector<HTMLButtonElement>('.ue-bubble__btn--ai'));
+    await nextTick();
+    await nextTick();
+    expect(document.activeElement).toBe(taskItems()[0]);
+
+    key(taskItems()[0], 'ArrowDown');
+    expect(document.activeElement).toBe(taskItems()[1]);
+    key(taskItems()[1], 'ArrowUp');
+    expect(document.activeElement).toBe(taskItems()[0]);
+    key(taskItems()[0], 'End');
+    expect(document.activeElement).toBe(taskItems().at(-1));
+    key(taskItems().at(-1)!, 'Home');
+    expect(document.activeElement).toBe(taskItems()[0]);
+    // 不归菜单管的键原样放行。
+    key(taskItems()[0], 'a');
+
+    key(window, 'Escape');
+    await nextTick();
+    expect(document.body.querySelector('.ue-bubble .ue-menu')).toBeNull();
+    expect(document.activeElement).toBe(
+      document.body.querySelector<HTMLButtonElement>('.ue-bubble__btn--ai')
+    );
+  });
+
+  it('closes the task list from an outside click without stealing focus', async () => {
+    wrapper.unmount();
+    editor.destroy();
+    mountBubble({ hasAI: true });
+    await select(1, 3);
+
+    press(document.body.querySelector<HTMLButtonElement>('.ue-bubble__btn--ai'));
+    await nextTick();
+    await nextTick();
+    editor.view.dom.focus();
+
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await nextTick();
+
+    expect(document.body.querySelector('.ue-bubble .ue-menu')).toBeNull();
+    expect(document.activeElement).toBe(editor.view.dom);
+  });
+});
+
 describe('AI menu', () => {
   const aiButton = () => document.body.querySelector<HTMLButtonElement>('.ue-bubble__btn--ai');
   const menuItems = () =>
@@ -533,6 +660,7 @@ describe('AI menu', () => {
     await select(1, 3);
 
     press(aiButton());
+    await nextTick();
     await nextTick();
     expect(menuItems()).not.toHaveLength(0);
 
