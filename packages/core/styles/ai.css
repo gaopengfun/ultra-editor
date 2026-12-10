@@ -80,7 +80,9 @@
 
 .ue-ai-panel {
   position: fixed;
-  z-index: 3050;
+  /* 低于 `.ue-menu` / `.ue-popover__panel`（3000）：结果面板开着时右键打开
+     的表格/图片菜单必须压在上面，否则点不到。 */
+  z-index: 2950;
   width: min(560px, calc(100vw - 32px));
   display: flex;
   flex-direction: column;
