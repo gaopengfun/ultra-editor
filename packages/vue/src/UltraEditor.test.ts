@@ -980,6 +980,30 @@ describe('link', () => {
     expect(editor.getHTML()).toContain('href="https://example.com"');
   });
 
+  it('opens the link dialog with Mod+K', async () => {
+    await mountEditor();
+    editor.commands.setTextSelection({ from: 1, to: 3 });
+
+    editor.view.dom.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true })
+    );
+    await nextTick();
+
+    expect(promptInput()).not.toBeNull();
+    dialogButton('取消')?.click();
+  });
+
+  it('ignores Mod+K in a read-only editor', async () => {
+    await mountEditor({ editable: false });
+
+    editor.view.dom.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true })
+    );
+    await nextTick();
+
+    expect(document.body.querySelector('.ue-dialog')).toBeNull();
+  });
+
   it('refuses an unsafe URL and keeps the dialog open to fix it', async () => {
     await mountEditor();
     editor.commands.setTextSelection({ from: 1, to: 3 });

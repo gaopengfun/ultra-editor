@@ -415,6 +415,22 @@ const editor = useEditor({
     attributes: {
       class: 'ue-content ue-editor__content'
     },
+    // Mod+K 是链接的通行快捷键；Tab 已被列表缩进占用，不能拿来当浮层入口。
+    handleKeyDown: (view, event) => {
+      /* v8 ignore next -- 只读视图不会把 keydown 交给 ProseMirror props；保留为防御 */
+      if (!view.editable) return false;
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === 'k'
+      ) {
+        event.preventDefault();
+        void setLink();
+        return true;
+      }
+      return false;
+    },
     handleDOMEvents: {
       // Right-click on an image opens the image menu, on a cell the table menu.
       // Everything else keeps the browser's own context menu.
