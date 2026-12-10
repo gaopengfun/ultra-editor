@@ -1,9 +1,15 @@
+<script lang="ts">
+// 每个实例自己的叠放 id：AI 子菜单开着时，它要压过底下的 AI 结果面板。
+let seq = 0;
+</script>
+
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { Editor } from '@tiptap/vue-3';
 import { AllSelection, TextSelection, type Selection } from '@tiptap/pm/state';
 import UeIcon from './UeIcon.vue';
 import { clampToViewport } from '../composables/useFloating';
+import { pop, push } from '../composables/useOverlayStack';
 import type { AITask, MessageKey, Translator } from '@ultra-editor/core/lean';
 
 /**
@@ -30,6 +36,8 @@ const menuAbove = ref(false);
 const menuMaxHeight = ref<number | null>(null);
 const root = ref<HTMLElement>();
 const taskMenu = ref<HTMLElement>();
+/** 子菜单的叠放 id：Esc 先关子菜单，再轮到下面的 AI 结果面板。 */
+const OVERLAY_ID = `ue-bubble-menu-${(seq += 1)}`;
 
 const TASK_LABEL: Record<string, MessageKey> = {
   improve: 'ai.improve',
@@ -160,11 +168,13 @@ const onKey = (event: KeyboardEvent) => {
 
 watch(menuOpen, (open) => {
   if (!open) {
+    pop(OVERLAY_ID);
     menuAbove.value = false;
     menuMaxHeight.value = null;
     window.removeEventListener('keydown', onKey);
     return;
   }
+  push(OVERLAY_ID);
   window.addEventListener('keydown', onKey);
   void nextTick(() => {
     // Opening the list is what schedules this, and `update()` keeps the bubble
@@ -265,6 +275,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  pop(OVERLAY_ID);
   props.editor.off('transaction', update);
   props.editor.off('blur', onEditorBlur);
   window.removeEventListener('mousedown', onOutside, true);

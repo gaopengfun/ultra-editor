@@ -1,7 +1,13 @@
+<script lang="ts">
+// 叠放 id 必须按实例分配：同一页面挂两个编辑器时，一次 Escape 只能关掉最上面那个。
+let seq = 0;
+</script>
+
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import UeIcon from './UeIcon.vue';
 import { clampToViewport } from '../composables/useFloating';
+import { pop, push } from '../composables/useOverlayStack';
 import { isBrowser, type SlashItem, type Translator } from '@ultra-editor/core/lean';
 
 /**
@@ -47,6 +53,8 @@ const rows = computed(() =>
 );
 
 const element = ref<HTMLElement>();
+// 斜杠面板也参与叠放仲裁：它开着时，底下的 AI 面板不能抢走这次 Escape。
+const OVERLAY_ID = `ue-slash-${(seq += 1)}`;
 const placement = ref({ left: props.x, top: props.y });
 // 锚点先跟随 props；滚动后父级给出的新坐标也落在这里，避免调用方每次重算时
 // 还要经过一次 props 往返才能触发重绘。
@@ -128,13 +136,21 @@ function unbind() {
 watch(
   () => props.visible,
   (visible) => {
-    if (visible) bind();
-    else unbind();
+    if (visible) {
+      push(OVERLAY_ID);
+      bind();
+    } else {
+      pop(OVERLAY_ID);
+      unbind();
+    }
   },
   { immediate: true }
 );
 
-onBeforeUnmount(unbind);
+onBeforeUnmount(() => {
+  pop(OVERLAY_ID);
+  unbind();
+});
 </script>
 
 <template>

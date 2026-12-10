@@ -209,6 +209,9 @@ function startDrag(event: MouseEvent, handle: 'move' | 'nw' | 'ne' | 'sw' | 'se'
   // 右键弹出菜单、中键滚动都不是拖拽；放行给浏览器，别改裁剪框。
   if (event.button !== 0) return;
   event.preventDefault();
+  // 上一次拖拽若在窗口外松开，mouseup 丢失、document 监听仍挂着；新拖拽开始
+  // 前先收尾，否则两套监听会同时改裁剪框，且旧的一套永远解不掉。
+  stopDrag?.();
   const start = { x: event.clientX, y: event.clientY };
   const origin = { ...crop.value };
   const ratio = scale.value || 1;
@@ -216,6 +219,12 @@ function startDrag(event: MouseEvent, handle: 'move' | 'nw' | 'ne' | 'sw' | 'se'
   const MIN = 24;
 
   const onMove = (move: MouseEvent) => {
+    // 在窗口外松开时 document 收不到 mouseup：回到页面只移动鼠标不能再改
+    // 裁剪框。buttons 为 0 说明按键已经松开，就地收尾。
+    if (move.buttons === 0) {
+      onUp();
+      return;
+    }
     const [dx, dy] = toImageDelta(
       (move.clientX - start.x) / ratio,
       (move.clientY - start.y) / ratio

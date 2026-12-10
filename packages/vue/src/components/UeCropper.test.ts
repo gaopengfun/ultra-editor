@@ -107,8 +107,11 @@ async function decode(width = 800, height = 600) {
 }
 
 function drag(target: Element | null, dx: number, dy: number, release = true) {
-  target?.dispatchEvent(new MouseEvent('mousedown', { clientX: 0, clientY: 0, bubbles: true }));
-  document.dispatchEvent(new MouseEvent('mousemove', { clientX: dx, clientY: dy }));
+  target?.dispatchEvent(
+    new MouseEvent('mousedown', { clientX: 0, clientY: 0, bubbles: true, button: 0 })
+  );
+  // 真实拖拽期间 buttons 为 1；为 0 是「按键已松开」的收尾信号。
+  document.dispatchEvent(new MouseEvent('mousemove', { clientX: dx, clientY: dy, buttons: 1 }));
   if (release) document.dispatchEvent(new MouseEvent('mouseup'));
 }
 
@@ -498,10 +501,42 @@ describe('the crop box', () => {
     await decode();
 
     drag(box(), 0, 0);
-    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 200, clientY: 200 }));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 200, clientY: 200, buttons: 1 }));
     await nextTick();
 
     expect(geometry()).toMatchObject({ left: '0px', top: '0px' });
+  });
+
+  it('stops following the pointer when the mouseup was lost outside the window', async () => {
+    await open();
+    await decode();
+
+    // 在窗口外松开：document 收不到 mouseup，监听仍然挂着。
+    drag(handle('se'), -100, -75, false);
+    await nextTick();
+    expect(geometry()).toMatchObject({ width: '300px', height: '225px' });
+
+    // 回到页面只移动鼠标：buttons 为 0 说明按键已经松开，不能再改裁剪框。
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 200, clientY: 200, buttons: 0 }));
+    await nextTick();
+    expect(geometry()).toMatchObject({ width: '300px', height: '225px' });
+  });
+
+  it('finishes the previous drag before starting a new one', async () => {
+    await open();
+    await decode();
+    const remove = vi.spyOn(document, 'removeEventListener');
+
+    // 上一次 mouseup 丢失，监听残留；新的 mousedown 必须先解绑旧的。
+    drag(box(), 10, 10, false);
+    remove.mockClear();
+    box()!.dispatchEvent(
+      new MouseEvent('mousedown', { clientX: 0, clientY: 0, bubbles: true, button: 0 })
+    );
+
+    expect(remove).toHaveBeenCalledWith('mousemove', expect.any(Function));
+    expect(remove).toHaveBeenCalledWith('mouseup', expect.any(Function));
+    document.dispatchEvent(new MouseEvent('mouseup'));
   });
 
   it('tracks the pointer in natural pixels when the stage cannot be measured', async () => {

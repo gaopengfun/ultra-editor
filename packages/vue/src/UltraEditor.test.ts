@@ -194,9 +194,12 @@ function languagesOf(): string[] {
 /**
  * The default grammars arrive through a real `import()`, which settles over
  * several ticks rather than one — `flushPromises` is not enough to see it land.
+ *
+ * 10s 而不是 `waitFor` 默认的 1s：整套用例并行 + v8 插桩时，动态 chunk 的
+ * 解析会超过 1 秒，1 秒余量会把一次正常加载误判成失败。
  */
 const whenLanguagesLoaded = () =>
-  vi.waitFor(() => expect(languagesOf().length).toBeGreaterThan(30));
+  vi.waitFor(() => expect(languagesOf().length).toBeGreaterThan(30), { timeout: 10_000 });
 
 function cellPositions() {
   const cells: number[] = [];
@@ -990,6 +993,22 @@ describe('link', () => {
     await flush();
 
     expect(editor.getHTML()).toBe('<p>站点</p>');
+  });
+
+  it('writes nothing when the host turns the editor read-only while the dialog is open', async () => {
+    await mountEditor();
+    editor.commands.setTextSelection({ from: 1, to: 3 });
+
+    await toolbarButton('链接').trigger('click');
+    await nextTick();
+    await typeLink('https://example.com');
+    await wrapper.setProps({ editable: false });
+    dialogButton('确定')?.click();
+    await flush();
+
+    // ProseMirror 只拦用户输入，不拦命令；await 之后必须复查可编辑意图。
+    expect(editor.getHTML()).toBe('<p>正文</p>');
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined();
   });
 
   it('changes nothing when the dialog is cancelled', async () => {
