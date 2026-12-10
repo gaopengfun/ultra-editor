@@ -612,6 +612,40 @@ describe('markdown source mode', () => {
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([editor.getHTML()]);
   });
 
+  it('does not write IME composition intermediates into the document', async () => {
+    vi.useFakeTimers();
+    await mountEditor({ modelValue: '<p>正文</p>' });
+    await sourceToggle().trigger('click');
+    const element = textarea().element;
+    const before = editor.getHTML();
+
+    element.value = 'ni h';
+    const composing = new InputEvent('input', { bubbles: true });
+    Object.defineProperty(composing, 'isComposing', { value: true });
+    element.dispatchEvent(composing);
+    await vi.advanceTimersByTimeAsync(400);
+
+    // 组字中间态不是最终输入，不能写进文档、也不能 emit 给宿主。
+    expect(editor.getHTML()).toBe(before);
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined();
+
+    element.value = '你好';
+    element.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(400);
+    expect(editor.getHTML()).toContain('你好');
+  });
+
+  it('keeps the caret when the host pushes new content', async () => {
+    await mountEditor({ modelValue: '<p>abcdef</p>' });
+    editor.commands.setTextSelection(3);
+
+    await wrapper.setProps({ modelValue: '<p>abcdef</p><p>new</p>' });
+    await flush();
+
+    // setContent 整篇替换会把选区丢到文末；宿主重新水合模型时不能抢走光标。
+    expect(editor.state.selection.from).toBe(3);
+  });
+
   it('keeps the model honest while the textarea is still open', async () => {
     vi.useFakeTimers();
     await mountEditor({ modelValue: '<p>正文</p>' });
@@ -1993,6 +2027,17 @@ describe('the slash palette', () => {
     expect(slashMenu()).not.toBeNull();
     expect(groups()).toEqual(['基础', '插入', 'AI']);
     expect(highlighted()).toBe('标题 1');
+  });
+
+  it('closes when the host turns the editor read-only', async () => {
+    await openPalette();
+    expect(slashMenu()).not.toBeNull();
+
+    await wrapper.setProps({ editable: false });
+    await nextTick();
+
+    // 只读下面板既不能执行也不能关闭，留在屏幕上只会让界面看起来仍可用。
+    expect(slashMenu()).toBeNull();
   });
 
   it('hides the AI commands when no provider is configured', async () => {
