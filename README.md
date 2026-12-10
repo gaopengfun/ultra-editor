@@ -200,6 +200,8 @@ pnpm verify       # 格式 + lint + 类型 + 测试（100% 覆盖率闸门）+ �
 
 core 还有一个 `@ultra-editor/core/lean` 入口：不预置任何代码高亮语言，语言集完全由你注册。Vue 组件走的正是这个入口，`common` 语言集是挂载后异步补进来的 —— 所以主包里没有那几百 KB 语法解析器。
 
+只想用浏览器判断、URL 白名单、颜色换算或图片处理时，从 `@ultra-editor/core/utils` 导入：这个纯工具入口不引 Tiptap / ProseMirror，不会把整棵编辑器依赖打进你的 bundle。
+
 ## License
 
 MIT

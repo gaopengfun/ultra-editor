@@ -4,26 +4,26 @@
 
 ### Props
 
-| Prop                      | 类型                 | 默认                  | 说明                                                 |
-| ------------------------- | -------------------- | --------------------- | ---------------------------------------------------- |
-| `modelValue`              | `string`             | `''`                  | 文档 HTML，双向绑定                                  |
-| `placeholder`             | `string`             | 当前语言的默认提示    | 空文档提示语                                         |
-| `editable`                | `boolean`            | `true`                | 为 `false` 时隐藏工具栏、禁止编辑                    |
-| `autofocus`               | `boolean`            | `false`               | 挂载后自动聚焦                                       |
-| `locale`                  | `'zh-CN' \| 'en'`    | `'zh-CN'`             | 界面语言                                             |
-| `messages`                | `Partial<Messages>`  | `{}`                  | 覆盖任意单条文案，无需 fork 语言包                   |
-| `upload`                  | `UploadHandler`      | base64 兜底           | 图片上传实现                                         |
-| `fetchImage`              | `ImageFetcher`       | `fetch` + credentials | 旋转 / 裁切时取回原图                                |
-| `maxImageSize`            | `number`             | `5 * 1024 * 1024`     | 超过则拒绝，单位字节                                 |
-| `uploadConcurrency`       | `number`             | `3`                   | 同时上传的图片数量，至少为 1                         |
-| `imageProcessingLimits`   | `ImageProcessingLimits` | 见下方默认值       | 旋转 / 裁切时的源图与 Canvas 资源上限                |
-| `lowlight`                | `LowlightInstance`    | 挂载后异步加载 common | 自定义代码高亮语言集，传了就完全以它为准             |
-| `markdown`                | `boolean`            | `true`                | Markdown 源码模式按钮 + 粘贴自动识别                 |
-| `ai`                      | `UltraEditorAIProps` | —                     | AI 配置，不传则无任何 AI 界面                        |
-| `toolbar`                 | `boolean`            | `true`                | 是否显示工具栏                                       |
-| `statusbar`               | `boolean`            | `true`                | 是否显示字数统计栏                                   |
-| `minHeight` / `maxHeight` | `string`             | `500px` / `70vh`      | 编辑区高度                                           |
-| `debounce`                | `number`             | `0`                   | `update:modelValue` 的节流间隔（ms），`0` 表示不节流 |
+| Prop                      | 类型                    | 默认                  | 说明                                                 |
+| ------------------------- | ----------------------- | --------------------- | ---------------------------------------------------- |
+| `modelValue`              | `string`                | `''`                  | 文档 HTML，双向绑定                                  |
+| `placeholder`             | `string`                | 当前语言的默认提示    | 空文档提示语                                         |
+| `editable`                | `boolean`               | `true`                | 为 `false` 时隐藏工具栏、禁止编辑                    |
+| `autofocus`               | `boolean`               | `false`               | 挂载后自动聚焦                                       |
+| `locale`                  | `'zh-CN' \| 'en'`       | `'zh-CN'`             | 界面语言                                             |
+| `messages`                | `Partial<Messages>`     | `{}`                  | 覆盖任意单条文案，无需 fork 语言包                   |
+| `upload`                  | `UploadHandler`         | base64 兜底           | 图片上传实现                                         |
+| `fetchImage`              | `ImageFetcher`          | `fetch` + credentials | 旋转 / 裁切时取回原图                                |
+| `maxImageSize`            | `number`                | `5 * 1024 * 1024`     | 超过则拒绝，单位字节                                 |
+| `uploadConcurrency`       | `number`                | `3`                   | 同时上传的图片数量，至少为 1                         |
+| `imageProcessingLimits`   | `ImageProcessingLimits` | 见下方默认值          | 旋转 / 裁切时的源图与 Canvas 资源上限                |
+| `lowlight`                | `LowlightInstance`      | 挂载后异步加载 common | 自定义代码高亮语言集，传了就完全以它为准             |
+| `markdown`                | `boolean`               | `true`                | Markdown 源码模式按钮 + 粘贴自动识别                 |
+| `ai`                      | `UltraEditorAIProps`    | —                     | AI 配置，不传则无任何 AI 界面                        |
+| `toolbar`                 | `boolean`               | `true`                | 是否显示工具栏                                       |
+| `statusbar`               | `boolean`               | `true`                | 是否显示字数统计栏                                   |
+| `minHeight` / `maxHeight` | `string`                | `500px` / `70vh`      | 编辑区高度                                           |
+| `debounce`                | `number`                | `0`                   | `update:modelValue` 的节流间隔（ms），`0` 表示不节流 |
 
 #### 大文档请设置 `debounce`
 
@@ -114,15 +114,15 @@ const editor = new Editor({
 });
 ```
 
-| 选项                                  | 说明                                                    |
-| ------------------------------------- | ------------------------------------------------------- |
-| `placeholder` / `locale` / `messages` | 同组件 props                                            |
+| 选项                                  | 说明                                                                                                                                  |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `placeholder` / `locale` / `messages` | 同组件 props                                                                                                                          |
 | `upload`                              | `{ upload?, fetchImage?, maxSize?, concurrency?, accept? }`（`fetchImage` 仅为兼容保留，core kit 不读取；旋转 / 裁切由 Vue 组件使用） |
-| `onUploadError`                       | 上传失败回调                                            |
-| `lowlight`                            | 自定义 lowlight 实例，用于选择代码高亮语言              |
-| `markdownPaste`                       | 粘贴 Markdown 自动转换，默认开；可传 getter 运行时切换  |
-| `ai`                                  | `{ provider, slash, ghostText }`                        |
-| `features`                            | `{ image, columns, table, codeBlock, color, markdown }`，默认全开 |
+| `onUploadError`                       | 上传失败回调                                                                                                                          |
+| `lowlight`                            | 自定义 lowlight 实例，用于选择代码高亮语言                                                                                            |
+| `markdownPaste`                       | 粘贴 Markdown 自动转换，默认开；可传 getter 运行时切换                                                                                |
+| `ai`                                  | `{ provider, slash, ghostText }`                                                                                                      |
+| `features`                            | `{ image, columns, table, codeBlock, color, markdown }`，默认全开                                                                     |
 
 #### 别以 `editable: false` 构造，再切成可编辑
 
@@ -192,6 +192,18 @@ contrastText(bg)      // 依底色算出可读的文字色
 transformImage(src, transform, fetchImage?, limits?): Promise<Blob>
 rotateImage(src, 90 | -90, fetchImage?, limits?): Promise<Blob>
 ```
+
+只用到这些工具、不需要编辑器的宿主，从**纯工具子路径**导入：
+
+```ts
+import { isBrowser, isSafeLinkUrl, transformImage } from '@ultra-editor/core/utils';
+```
+
+根入口（`@ultra-editor/core` 与 `/lean`）会静态引入 Tiptap / ProseMirror，而它们的包没有声明 `sideEffects`，只取一个工具函数也会把整棵依赖树打进来；`/utils` 入口不含任何编辑器依赖。
+
+### TypeScript 声明
+
+两个包都按条件导出类型：ESM 解析到 `.d.ts`，CJS 解析到 `.d.cts`。CJS + `skipLibCheck: false` 的消费者若遇到 `lowlight` 的 ESM 类型报错（TS1479 / TS1541），打开 `skipLibCheck` 即可——这是上游 `lowlight` 只发布 ESM 类型导致的已知限制，ESM 消费者不受影响。
 
 默认拒绝超过 8000 万像素的解码源图，并把导出结果等比限制在 1600 万像素、单边 8192 像素以内。可通过 `ImageProcessingLimits` 调整。
 
