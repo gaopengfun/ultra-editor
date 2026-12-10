@@ -4,6 +4,26 @@ import type { Editor, ResizableNodeViewDirection } from '@tiptap/core';
 import { isSafeImageUrl } from '../utils/url';
 import { isBrowser } from '../utils/env';
 
+/**
+ * 每个编辑器只挂一个 `update` 监听，节点视图把自己的同步函数登记进来。
+ *
+ * 之前每张图片各挂一个 `editor.on('update')`：30 张图就是 30 个回调，图片再多
+ * 每次按键都要逐个写 8 个手柄的 `hidden`。集中成一个监听后，开销与图片数
+ * 解耦（遍历仍在集合里的节点视图）。
+ */
+const editableSyncs = new WeakMap<Editor, Set<() => void>>();
+
+function onEditorUpdate(editor: Editor, sync: () => void): () => void {
+  let syncs = editableSyncs.get(editor);
+  if (!syncs) {
+    syncs = new Set();
+    editableSyncs.set(editor, syncs);
+    editor.on('update', () => syncs!.forEach((fn) => fn()));
+  }
+  syncs.add(sync);
+  return () => syncs!.delete(sync);
+}
+
 export type ImageAlign = 'left' | 'center' | 'right';
 
 export interface ImageResizeConfig {
@@ -223,6 +243,13 @@ export const ImageFigure = /*#__PURE__*/ Image.extend({
       const stopTouchResize = () => {
         internals.handleMouseUp();
         document.removeEventListener('touchmove', internals.handleTouchMove);
+        document.removeEventListener('touchend', stopTouchResize);
+        document.removeEventListener('touchcancel', stopTouchResize);
+      };
+      // 只在一次触摸拖拽期间挂 document 级监听；空闲时不占全局监听。
+      const startTouchResize = () => {
+        document.addEventListener('touchend', stopTouchResize);
+        document.addEventListener('touchcancel', stopTouchResize);
       };
       const syncEditable = () => {
         handles.forEach((handle) => {
@@ -234,14 +261,18 @@ export const ImageFigure = /*#__PURE__*/ Image.extend({
         el.style.height = liveNode.attrs.height ? `${liveNode.attrs.height}px` : '';
       };
 
-      document.addEventListener('touchend', stopTouchResize);
-      document.addEventListener('touchcancel', stopTouchResize);
-      editor.on('update', syncEditable);
+      const unregisterSync = onEditorUpdate(editor, syncEditable);
+      // capture：库的 handleResizeStart 会 stopPropagation，冒泡阶段收不到。
+      container.addEventListener('touchstart', startTouchResize, {
+        passive: true,
+        capture: true
+      });
       syncEditable();
 
       const destroy = nodeView.destroy.bind(nodeView);
       nodeView.destroy = () => {
-        editor.off('update', syncEditable);
+        unregisterSync();
+        container.removeEventListener('touchstart', startTouchResize, { capture: true });
         document.removeEventListener('touchend', stopTouchResize);
         document.removeEventListener('touchcancel', stopTouchResize);
         document.removeEventListener('touchmove', internals.handleTouchMove);
