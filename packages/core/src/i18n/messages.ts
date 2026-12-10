@@ -26,6 +26,7 @@ export const zhCN = {
   'toolbar.redo': '重做',
   'toolbar.markdown': 'Markdown 源码',
   'toolbar.ai': 'AI 助手',
+  'toolbar.selection': '选中文字操作',
 
   // markdown source mode
   'markdown.exit': '退出 Markdown 源码',
@@ -172,6 +173,7 @@ export const en: Messages = {
   'toolbar.redo': 'Redo',
   'toolbar.markdown': 'Markdown source',
   'toolbar.ai': 'AI assistant',
+  'toolbar.selection': 'Selection actions',
 
   // markdown source mode
   'markdown.exit': 'Leave Markdown source',
