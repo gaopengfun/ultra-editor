@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, type ComponentPublicInstance } from 'vue';
+import { nextTick, ref, watch, type ComponentPublicInstance } from 'vue';
 import UeIcon from './UeIcon.vue';
 import { useFloating } from '../composables/useFloating';
 
@@ -24,6 +24,8 @@ const emit = defineEmits<{ (e: 'pick', value: { rows: number; cols: number }): v
 
 const open = ref(false);
 const hovered = ref({ rows: 0, cols: 0 });
+/** 键盘的漫游焦点：整个网格只有一个格子在 Tab 序列里。 */
+const focusIndex = ref(0);
 const root = ref<HTMLElement>();
 const anchor = ref({ x: 0, y: 0 });
 const { element, position } = useFloating(
@@ -44,6 +46,27 @@ const setPanel = (value: Element | ComponentPublicInstance | null) => {
 
 const isOn = (row: number, col: number) => row <= hovered.value.rows && col <= hovered.value.cols;
 
+// 只会在面板打开后调用（打开后的 nextTick / 面板内的 keydown），element 必然已挂载。
+const cellAt = (index: number) =>
+  element.value!.querySelectorAll<HTMLElement>('.ue-grid__cell')[index];
+
+/** 打开时把焦点送进网格，但先不点亮任何格子（预览应由交互触发）。 */
+let silentFocus = false;
+
+const focusCell = (index: number, preview = true) => {
+  const count = props.rows * props.cols;
+  focusIndex.value = ((index % count) + count) % count;
+  if (preview) {
+    hovered.value = {
+      rows: Math.floor(focusIndex.value / props.cols) + 1,
+      cols: (focusIndex.value % props.cols) + 1
+    };
+  }
+  silentFocus = true;
+  cellAt(focusIndex.value).focus();
+  silentFocus = false;
+};
+
 function toggle() {
   if (props.disabled) return;
   if (!open.value) {
@@ -58,7 +81,59 @@ function toggle() {
 function pick(row: number, col: number) {
   emit('pick', { rows: row, cols: col });
   open.value = false;
+  // 面板里的焦点随 Teleport 内容一起消失；交还给触发器。
+  root.value?.querySelector<HTMLElement>('button')?.focus();
 }
+
+/**
+ * 方向键在网格里移动焦点，Home / End 到行首行尾。
+ *
+ * 焦点只停在一个格子上：36 个 `tabindex="0"` 会让键盘用户要按几十次 Tab
+ * 才能走到面板后面。
+ */
+function onKeydown(event: KeyboardEvent) {
+  const index = focusIndex.value;
+  if (event.key === 'ArrowRight') {
+    event.preventDefault();
+    focusCell(index + 1);
+  } else if (event.key === 'ArrowLeft') {
+    event.preventDefault();
+    focusCell(index - 1);
+  } else if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    focusCell(index + props.cols);
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    focusCell(index - props.cols);
+  } else if (event.key === 'Home') {
+    event.preventDefault();
+    focusCell(Math.floor(index / props.cols) * props.cols);
+  } else if (event.key === 'End') {
+    event.preventDefault();
+    focusCell(Math.floor(index / props.cols) * props.cols + props.cols - 1);
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    open.value = false;
+    root.value?.querySelector<HTMLElement>('button')?.focus();
+  } else if (event.key === 'Tab') {
+    // 让焦点离开面板前先收起，避免它留在被 Teleport 的隐藏内容里。
+    open.value = false;
+  }
+}
+
+function onCellFocus(index: number) {
+  focusIndex.value = index;
+  if (silentFocus) return;
+  hovered.value = { rows: Math.floor(index / props.cols) + 1, cols: (index % props.cols) + 1 };
+}
+
+watch(open, (visible) => {
+  if (!visible) return;
+  hovered.value = { rows: 0, cols: 0 };
+  focusIndex.value = 0;
+  // 面板刚刚挂载：等 Teleport 的目标落到 DOM 里再聚焦。
+  void nextTick(() => focusCell(0, false));
+});
 </script>
 
 <template>
@@ -69,6 +144,8 @@ function pick(row: number, col: number) {
       :class="{ 'is-active': open }"
       :title="title"
       :disabled="disabled"
+      aria-haspopup="dialog"
+      :aria-expanded="open"
       @mousedown.prevent
       @click="toggle"
     >
@@ -85,26 +162,30 @@ function pick(row: number, col: number) {
         class="ue-popover__panel"
         :style="{ left: position.left + 'px', top: position.top + 'px' }"
         @mouseleave="hovered = { rows: 0, cols: 0 }"
+        @keydown="onKeydown"
       >
         <div
           class="ue-grid"
-          :style="{ gridTemplateColumns: `repeat(${cols}, 16px)` }"
+          :style="{ gridTemplateColumns: `repeat(${cols}, 24px)` }"
           role="grid"
           :aria-label="title"
         >
-          <template v-for="row in rows" :key="row">
+          <div v-for="row in rows" :key="row" class="ue-grid__row" role="row">
             <button
               v-for="col in cols"
               :key="`${row}-${col}`"
               type="button"
               class="ue-grid__cell"
+              role="gridcell"
+              :tabindex="(row - 1) * cols + (col - 1) === focusIndex ? 0 : -1"
               :class="{ 'is-on': isOn(row, col) }"
               :aria-label="hint({ rows: row, cols: col })"
               @mouseenter="hovered = { rows: row, cols: col }"
+              @focus="onCellFocus((row - 1) * cols + (col - 1))"
               @mousedown.prevent
               @click="pick(row, col)"
             />
-          </template>
+          </div>
         </div>
 
         <div class="ue-grid__label">

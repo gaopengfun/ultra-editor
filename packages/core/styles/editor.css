@@ -319,12 +319,19 @@
 
 .ue-grid {
   display: grid;
-  gap: 3px;
+  gap: 6px;
 }
 
+/* 行是语义包装（role="row"），布局仍交给网格：display: contents 让格子
+   直接参与 grid 排版。 */
+.ue-grid__row {
+  display: contents;
+}
+
+/* 24×24 是 WCAG 2.2 AA 2.5.8 的点选目标下限。 */
 .ue-grid__cell {
-  width: 16px;
-  height: 16px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   background: var(--ue-surface-container-high);
   border: 1px solid var(--ue-border);
