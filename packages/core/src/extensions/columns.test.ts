@@ -81,6 +81,15 @@ describe('insertColumns', () => {
     expect(editor.commands.insertColumns(2)).toBe(false);
     expect(editor.getHTML().match(/ue-columns"/g)).toHaveLength(1);
   });
+
+  it('refuses to write into a read-only editor', () => {
+    editor.setEditable(false);
+    const before = editor.getHTML();
+
+    expect(editor.commands.insertColumns(2)).toBe(false);
+    expect(editor.can().insertColumns(2)).toBe(false);
+    expect(editor.getHTML()).toBe(before);
+  });
 });
 
 describe('column block toolbar', () => {
