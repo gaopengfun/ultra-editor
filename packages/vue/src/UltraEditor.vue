@@ -355,7 +355,14 @@ const editor = useEditor({
   // 编辑器不会留下一个可编辑的首帧；`onCreate` 走的是 setTimeout，宿主会先看到
   // 一个能编辑的 DOM。
   editable: true,
-  onMount: ({ editor: instance }) => instance.setEditable(props.editable),
+  onMount: ({ editor: instance }) => {
+    instance.setEditable(props.editable);
+    currentColor.value = (instance.getAttributes('textStyle').color as string) ?? null;
+  },
+  // 工具栏的色块是「光标处文字颜色」的指示器，不是上次使用的颜色。
+  onSelectionUpdate: ({ editor: instance }) => {
+    currentColor.value = (instance.getAttributes('textStyle').color as string) ?? null;
+  },
   autofocus: props.autofocus,
   extensions: createLeanUltraKit({
     placeholder: () => props.placeholder ?? t.value('editor.placeholder'),
@@ -425,7 +432,8 @@ const editor = useEditor({
       }
     }
   },
-  onUpdate: ({ transaction }) => {
+  onUpdate: ({ editor: instance, transaction }) => {
+    currentColor.value = (instance.getAttributes('textStyle').color as string) ?? null;
     // insert 生成期间文档里是未决的模型输出。任何落在这里的普通事务都不能
     // 把它当成正文交给宿主——丢弃生成后不会再补发 emit，v-model 会永久滞留。
     if (ai.locked.value) return;
@@ -634,7 +642,7 @@ const stats = computed(() => {
 
 /* Text colour ---------------------------------------------------------------- */
 
-const currentColor = ref<string | null>('#51a5dc');
+const currentColor = ref<string | null>(null);
 
 const setColor = (color: string) => {
   currentColor.value = color;

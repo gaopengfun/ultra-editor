@@ -1081,6 +1081,22 @@ describe('text colour', () => {
 
     expect(editor.getHTML()).toBe('<p>正文</p>');
   });
+
+  it('reflects the colour under the caret', async () => {
+    await mountEditor({
+      modelValue: '<p><span style="color: #dc2626">红字</span>普通</p>'
+    });
+
+    editor.commands.setTextSelection(2);
+    await flush();
+    expect(wrapper.get('.ue-color-trigger__chip').attributes('style')).toContain(
+      'rgb(220, 38, 38)'
+    );
+
+    editor.commands.setTextSelection(4);
+    await flush();
+    expect(wrapper.get('.ue-color-trigger__chip').attributes('style')).toContain('transparent');
+  });
 });
 
 describe('the upload seam', () => {
