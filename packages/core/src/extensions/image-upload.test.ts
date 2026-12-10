@@ -412,6 +412,30 @@ describe('ImageUpload paste', () => {
     expect(editor.getHTML()).toContain('src="https://cdn.test/a.png"');
   });
 
+  it('replaces the selected text when an image is pasted over it', async () => {
+    const editor = makeEditor({ upload: { upload } }, '<p>abcdef</p>');
+    editor.commands.setTextSelection({ from: 4, to: 7 });
+
+    paste(editor.view, clipboardEvent([fileItem(imageFile('shot.png'))]));
+    await flush();
+
+    // 与浏览器粘贴语义一致：选中的文字被图片替换。
+    expect(editor.getHTML()).toContain('<img');
+    expect(editor.getText()).not.toContain('def');
+  });
+
+  it('inserts a pasted image after a code block instead of splitting it', async () => {
+    const editor = makeEditor({ upload: { upload } }, '<pre><code>abc</code></pre>');
+    editor.commands.setTextSelection(2);
+
+    paste(editor.view, clipboardEvent([fileItem(imageFile('shot.png'))]));
+    await flush();
+
+    const html = editor.getHTML();
+    expect(html).toContain('<pre><code>abc</code></pre>');
+    expect(html.indexOf('<img')).toBeGreaterThan(html.indexOf('</pre>'));
+  });
+
   it('leaves a clipboard that also carries HTML to the default paste', async () => {
     const editor = makeEditor({ upload: { upload } });
     const before = editor.getHTML();
@@ -511,6 +535,19 @@ describe('ImageUpload drop', () => {
     expect(editor.getHTML()).toBe(
       '<p>正文</p><img src="https://cdn.test/a.png" alt="a.png"><p></p>'
     );
+  });
+
+  it('inserts a dropped image after a code block instead of splitting it', async () => {
+    const editor = makeEditor({ upload: { upload } }, '<pre><code>abc</code></pre>');
+    editor.commands.setTextSelection(2);
+    vi.spyOn(editor.view, 'posAtCoords').mockReturnValue(null);
+
+    expect(drop(editor.view, dropEvent([imageFile()]))).toBe(true);
+    await flush();
+
+    const html = editor.getHTML();
+    expect(html).toContain('<pre><code>abc</code></pre>');
+    expect(html.indexOf('<img')).toBeGreaterThan(html.indexOf('</pre>'));
   });
 
   it('ignores a dropped text file and a drop with no files', () => {

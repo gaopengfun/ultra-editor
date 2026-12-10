@@ -13,6 +13,7 @@ import {
 import { EditorContent, useEditor } from '@tiptap/vue-3';
 import type { EditorView } from '@tiptap/pm/view';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
+import { TextSelection } from '@tiptap/pm/state';
 import { CellSelection } from '@tiptap/pm/tables';
 import {
   createLowlight,
@@ -222,7 +223,10 @@ function toggleSourceMode() {
 let sourceTimer: ReturnType<typeof setTimeout> | undefined;
 const SOURCE_APPLY_DELAY = 300;
 
-function onSourceInput() {
+function onSourceInput(event?: Event) {
+  // 输入法组字期间 textarea 里是拼音中间态，不是作者的最终输入。此刻写回文档
+  // 会把半成品 emit 给宿主；compositionend 会再触发一次 input。
+  if ((event as InputEvent | undefined)?.isComposing) return;
   sourceDirty.value = true;
   clearTimeout(sourceTimer);
   sourceTimer = setTimeout(applySource, props.debounce || SOURCE_APPLY_DELAY);
@@ -520,9 +524,14 @@ watch(
     cancelPendingEmit();
     lastEmitted = value;
     if (value === instance.getHTML()) return;
-    // `emitUpdate: false` stops the round trip; preserving the selection keeps the
-    // caret where the author left it when a parent re-hydrates the model.
+    // `emitUpdate: false` 只停掉回环，不保留选区：Tiptap 3 的 setContent 整篇
+    // 替换后选区会落到插入片段末尾。手动把光标放回原位置（越界时夹到文末）。
+    const from = instance.state.selection.from;
     instance.commands.setContent(value || '', { emitUpdate: false });
+    const pos = Math.min(from, instance.state.doc.content.size);
+    instance.view.dispatch(
+      instance.state.tr.setSelection(TextSelection.near(instance.state.doc.resolve(pos)))
+    );
     // 源码模式下隐藏的文档和屏幕上的 textarea 必须一起动，退出时才不会互相覆盖。
     syncSource();
   }
@@ -534,6 +543,8 @@ watch(
     // 工具栏一消失，源码模式就没有可用的退出入口，而它的 textarea 仍会接受
     // 输入。在编辑器转入只读之前，先应用作者写下的内容并回到文档视图。
     if (!value && sourceMode.value) toggleSourceMode();
+    // 只读后斜杠面板既不能执行也不能关闭，留在屏幕上只会让界面看起来仍可用。
+    if (!value && slash.visible) onSlashClose();
     // 宿主「可编辑」的意图要让位于生成锁：锁期间文档里是未接受的模型输出。
     // 解锁时 lockEditor(false) 会按宿主当前意图恢复。
     editor.value?.setEditable(value && !ai.locked.value);
@@ -711,7 +722,12 @@ const imageMenu = reactive({
 const rotating = ref(false);
 
 function openImageMenu(event: MouseEvent) {
-  void loadCropper();
+  // 预取失败（chunk 404）不能变成未处理的 rejection；真正点「裁切」时
+  // defineAsyncComponent 会重试并走它自己的错误路径。
+  void loadCropper().catch(
+    /* v8 ignore next -- 预取失败只在部署缺 chunk 时发生，错误路径由异步组件负责 */
+    () => {}
+  );
   /* v8 ignore next */
   const attrs = editor.value?.getAttributes('image') ?? {};
   imageMenu.align = (attrs.align as ImageAlign) ?? null;

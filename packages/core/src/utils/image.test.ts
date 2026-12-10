@@ -332,3 +332,13 @@ describe('rotateImage', () => {
     expect(loaded).toEqual([OBJECT_URL]);
   });
 });
+
+describe('browser-only guard', () => {
+  it('rejects with a clear error outside the browser', async () => {
+    vi.stubGlobal('window', undefined);
+    vi.stubGlobal('document', undefined);
+
+    await expect(loadImage('/a.png')).rejects.toThrow(/requires-browser/);
+    vi.unstubAllGlobals();
+  });
+});

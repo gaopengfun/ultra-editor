@@ -200,4 +200,33 @@ describe('UePrompt', () => {
 
     expect(buttons().map((button) => button.textContent?.trim())).toEqual(['Cancel', 'Confirm']);
   });
+
+  it('gives every editor instance a unique input id', async () => {
+    const first = usePrompt();
+    const second = usePrompt();
+    const firstWrapper = mount(UePrompt, {
+      props: { controller: first, t: createTranslator('zh-CN') },
+      attachTo: document.body
+    });
+    const secondWrapper = mount(UePrompt, {
+      props: { controller: second, t: createTranslator('zh-CN') },
+      attachTo: document.body
+    });
+
+    const firstOpen = first.open({ title: 'A' });
+    const secondOpen = second.open({ title: 'B' });
+    await nextTick();
+    await nextTick();
+
+    const ids = Array.from(
+      document.body.querySelectorAll<HTMLInputElement>('.ue-dialog input')
+    ).map((element) => element.id);
+    expect(new Set(ids).size).toBe(ids.length);
+
+    first.cancel();
+    second.cancel();
+    await Promise.allSettled([firstOpen, secondOpen]);
+    firstWrapper.unmount();
+    secondWrapper.unmount();
+  });
 });

@@ -253,6 +253,36 @@ describe('ResizableTableRow drag', () => {
     expect(editor.getHTML()).toBe('<p>表格没了</p>');
   });
 
+  it('drops the height when the dragged row itself is deleted mid-drag', () => {
+    editor.commands.setContent(
+      '<table><tbody>' +
+        '<tr><td><p>甲</p></td></tr>' +
+        '<tr><td><p>乙</p></td></tr>' +
+        '<tr><td><p>丙</p></td></tr>' +
+        '</tbody></table><p>结尾</p>'
+    );
+    const tableRows = rows();
+    tableRows.forEach((row, index) => layout(row, index * 40, 40));
+
+    const $pos = editor.state.doc.resolve(editor.view.posAtDOM(tableRows[0], 0));
+    let rowPos = -1;
+    for (let depth = $pos.depth; depth > 0; depth--) {
+      if ($pos.node(depth).type.name === 'tableRow') {
+        rowPos = $pos.before(depth);
+        break;
+      }
+    }
+    const rowNode = editor.state.doc.nodeAt(rowPos)!;
+
+    mouse(tableRows[0].querySelector('td')!, 'mousedown', 40);
+    // 只删被拖的那一行：映射后的位置仍落在下一行的起点，只查类型是查不出来的。
+    editor.view.dispatch(editor.state.tr.delete(rowPos, rowPos + rowNode.nodeSize));
+    mouse(document, 'mousemove', 90);
+    mouse(document, 'mouseup', 90);
+
+    expect(editor.getHTML()).not.toContain('height:');
+  });
+
   it('ends the previous drag when a new mousedown starts', () => {
     const [first, second] = rows();
     layout(first, 0, 40);
