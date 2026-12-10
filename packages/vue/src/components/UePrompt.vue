@@ -1,10 +1,14 @@
+<script lang="ts">
+// 模块级计数器：`<script setup>` 顶层变量每个实例都会重置，同页两个编辑器
+// 打开提示框时两个 input 会拿到同一个 id，label 的 for 指向第一个。
+let promptSeq = 0;
+</script>
+
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue';
 import UeDialog from './UeDialog.vue';
 import type { PromptController } from '../composables/usePrompt';
 import { isImeComposing, type Translator } from '@ultra-editor/core/lean';
-
-let promptSeq = 0;
 
 const props = defineProps<{ controller: PromptController; t: Translator }>();
 
