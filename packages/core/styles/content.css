@@ -302,3 +302,24 @@
 .ue-content td > p {
   margin: 0;
 }
+
+/* 打印：浏览器默认不打印背景，深色代码块/表头会变成白纸白字。 */
+@media print {
+  .ue-content {
+    background: #fff;
+    color: #000;
+  }
+  .ue-content pre,
+  .ue-content th {
+    background: none;
+    color: #000;
+    border-color: #999;
+  }
+  /* 语言角标依赖深色底，打印时只会压住首行。 */
+  .ue-content pre::after {
+    content: none;
+  }
+  .ue-content a {
+    color: inherit;
+  }
+}

@@ -21,7 +21,8 @@
   --ue-primary: #5b5bd6;
   --ue-primary-rgb: 91 91 214;
   --ue-on-primary: #ffffff;
-  --ue-accent: #1f7ae0;
+  /* 正文链接在白色背景上的对比度需 ≥ 4.5:1（WCAG AA）。 */
+  --ue-accent: #1a6bc4;
 
   --ue-surface: #ffffff;
   --ue-surface-container: #f4f4f8;
@@ -30,8 +31,9 @@
 
   --ue-text: #1c1b1f;
   --ue-text-secondary: #49454f;
-  --ue-text-muted: #79747e;
-  --ue-text-placeholder: #a9a4b3;
+  /* muted 用于状态栏/提示等正文级文本，与 surface-container 的对比度需上到 4.5。 */
+  --ue-text-muted: #6b6673;
+  --ue-text-placeholder: #767180;
 
   --ue-border: #e2e2ea;
   --ue-danger: #d3302f;
@@ -82,7 +84,7 @@
     --ue-text: #e6e1e9;
     --ue-text-secondary: #cac4d0;
     --ue-text-muted: #948f99;
-    --ue-text-placeholder: #6b6673;
+    --ue-text-placeholder: #8a8595;
 
     --ue-border: #322f39;
     --ue-danger: #ff8a80;
@@ -114,7 +116,7 @@
   --ue-text: #e6e1e9;
   --ue-text-secondary: #cac4d0;
   --ue-text-muted: #948f99;
-  --ue-text-placeholder: #6b6673;
+  --ue-text-placeholder: #8a8595;
 
   --ue-border: #322f39;
   --ue-danger: #ff8a80;
