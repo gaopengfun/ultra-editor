@@ -67,6 +67,10 @@ describe('inline markdown', () => {
     expect(inlineToHTML('\\*not italic\\*')).toBe('*not italic*');
     expect(inlineToHTML('\\`not code\\`')).toBe('`not code`');
     expect(inlineToHTML('a \\\\ b')).toBe('a \\ b');
+    // CommonMark 转义的是所有 ASCII 标点，不只本方言用到的那些。
+    expect(inlineToHTML('\\<')).toBe('&lt;');
+    expect(inlineToHTML('\\&')).toBe('&amp;');
+    expect(inlineToHTML('a\\=b')).toBe('a=b');
   });
 
   it('偶数个反斜杠后的代码段仍解析', () => {
@@ -176,6 +180,15 @@ describe('inline markdown safety', () => {
   it('refuses a javascript: link and leaves the source text visible', () => {
     expect(inlineToHTML('[click](javascript:alert(1))')).toBe('[click](javascript:alert(1))');
     expect(inlineToHTML('![x](javascript:alert(1))')).toBe('![x](javascript:alert(1))');
+  });
+
+  it('refuses a scheme hidden behind a Markdown backslash escape', () => {
+    // 反斜杠转义先被换成占位符；协议检查若看的是占位符而不是还原后的 URL，
+    // `javascript\:alert(1)` 就能躲过白名单，最终产出一个可执行的 href。
+    // 退回字面文本（反斜杠已被转义处理吃掉），但绝不能产出 `<a href>`。
+    expect(inlineToHTML('[x](javascript\\:alert(1))')).toBe('[x](javascript:alert(1))');
+    expect(inlineToHTML('[x](javascript\\:alert(1))')).not.toContain('<a');
+    expect(inlineToHTML('![x](data\\:text/html,<script>)')).not.toContain('<img');
   });
 
   it('refuses a data: image that is not an image', () => {
@@ -428,7 +441,7 @@ describe('block markdown', () => {
   });
 
   it('keeps an empty loose item without swallowing a thematic break', () => {
-    expect(markdownToHTML('-\n\n- b')).toBe('<ul><li></li><li>b</li></ul>');
+    expect(markdownToHTML('-\n\n- b')).toBe('<ul><li><p></p></li><li>b</li></ul>');
     expect(markdownToHTML('- a\n\n- - -')).toBe('<ul><li>a</li></ul><hr>');
   });
 
@@ -455,7 +468,7 @@ describe('block markdown', () => {
       '<ul><li>a<ul><li>b<ul><li>x</li></ul></li></ul></li><li>c<ul><li>d</li></ul></li></ul>'
     );
     // 接回外层 run 的也可能是一个空标记项。
-    expect(markdownToHTML('- a\n\n-')).toBe('<ul><li>a</li><li></li></ul>');
+    expect(markdownToHTML('- a\n\n-')).toBe('<ul><li>a</li><li><p></p></li></ul>');
   });
 
   it('空行后换标记字符或分隔符仍拆成两个列表', () => {
@@ -657,9 +670,30 @@ describe('block markdown', () => {
 
   it('reads a bare list marker as an empty item', () => {
     // 块起始处没有段落可打断，空标记仍然是一个合法的空列表项。
-    expect(markdownToHTML('-')).toBe('<ul><li></li></ul>');
-    expect(markdownToHTML('-\n- 有字')).toBe('<ul><li></li><li>有字</li></ul>');
-    expect(markdownToHTML('1. 一\n2.\n3. 三')).toBe('<ol><li>一</li><li></li><li>三</li></ol>');
+    expect(markdownToHTML('-')).toBe('<ul><li><p></p></li></ul>');
+    expect(markdownToHTML('-\n- 有字')).toBe('<ul><li><p></p></li><li>有字</li></ul>');
+    expect(markdownToHTML('1. 一\n2.\n3. 三')).toBe(
+      '<ol><li>一</li><li><p></p></li><li>三</li></ol>'
+    );
+  });
+
+  it('produces schema-valid HTML for an empty item and an empty quote', () => {
+    // `<li></li>` / `<blockquote></blockquote>` 会被 `insertContent` 的 schema
+    // 校验拒绝（粘贴 Markdown 时直接抛 RangeError），必须补一个空段落。
+    expect(markdownToHTML('- a\n-')).toBe('<ul><li>a</li><li><p></p></li></ul>');
+    expect(markdownToHTML('> ')).toBe('<blockquote><p></p></blockquote>');
+    expect(markdownToHTML('- >')).toBe('<ul><li><p></p><blockquote><p></p></blockquote></li></ul>');
+  });
+
+  it('starts a list item with a paragraph when its first block is an image', () => {
+    // 列表项必须以段落开头；块级图片直接打头的内容序列不合法。
+    expect(markdownToHTML('- ![](/a.png)')).toBe('<ul><li><p></p><img src="/a.png"></li></ul>');
+    expect(markdownToHTML('- ![a](/a.png) rest')).toBe(
+      '<ul><li><p></p><img src="/a.png" alt="a"> rest</li></ul>'
+    );
+    expect(markdownToHTML('- [![a](/a.png)](u)')).toBe(
+      '<ul><li><p></p><a href="u"><img src="/a.png" alt="a"></a></li></ul>'
+    );
   });
 
   it('keeps a code block’s indentation inside a list item', () => {

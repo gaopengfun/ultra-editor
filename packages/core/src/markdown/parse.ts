@@ -123,7 +123,9 @@ function decodeEntities(text: string, frozen: Frozen): string {
   });
 }
 
-const BACKSLASH_ESCAPE = /\\([\\`*_{}[\]()#+\-.!>~|:])/g;
+// CommonMark 允许转义所有 ASCII 标点（`!`–`/`、`:`–`@`、`[`–`` ` ``、`{`–`~`）。
+// 只列本方言用到的字符会漏掉 `\=`、`\<` 这类写法，源码模式里它们会原样留下反斜杠。
+const BACKSLASH_ESCAPE = /\\([!-/:-@[-`{-~])/g;
 
 /**
  * 从左到右一趟替换所有代码段。
@@ -483,7 +485,9 @@ export function inlineToHTML(source: string): string {
   text = text.replace(BACKSLASH_ESCAPE, (_match, char: string) => frozen.add(escapeHTML(char)));
 
   text = replaceNodes(text, true, (alt, src, title, match) => {
-    const url = bareUrl(src);
+    // 反斜杠转义先于链接扫描被换成占位符；协议检查必须看还原后的 URL，
+    // 否则 `javascript\:alert(1)` 里的 `\:` 会以一个非 `:` 字符躲过白名单。
+    const url = frozen.resolve(bareUrl(src));
     // 编辑器允许尚未选图的图片节点，序列化出来就是 `![]()`；空 destination
     // 必须还原成空 src 的图片节点，不能退回成字面文本而丢掉节点。
     if (!isSafeImageUrl(url)) return frozen.add(escapeHTML(match));
@@ -494,7 +498,8 @@ export function inlineToHTML(source: string): string {
   });
 
   text = replaceNodes(text, false, (label, href, title, match) => {
-    const url = bareUrl(href);
+    // 同图片：协议白名单必须检查转义还原后的 URL。
+    const url = frozen.resolve(bareUrl(href));
     if (!url || !isSafeLinkUrl(url)) return frozen.add(escapeHTML(match));
     const attrs = [`href="${escapeHTML(url)}"`];
     if (title) attrs.push(`title="${escapeHTML(unescapeTitle(title))}"`);
@@ -533,6 +538,17 @@ const BLOCKQUOTE = /^ {0,3}> ?(.*)$/;
 const BULLET = /^(\s*)([-*+])(?:\s+(.*))?$/;
 const ORDERED = /^(\s*)(\d{1,9})[.)](?:\s+(.*))?$/;
 const TABLE_DIVIDER = /^\s*\|?(\s*:?-+:?\s*\|)+\s*:?-*:?\s*\|?\s*$/;
+/**
+ * 一个段落的内容全是图片（`inlineToHTML` 的产物）。
+ *
+ * 图片是块节点：再包一层 `<p>` 会被 ProseMirror 提出段落、留下一个空段落，
+ * 源码模式一进一出就多出一段。裸 `<img>` 对行内图片的 schema 也安全——
+ * 解析器会自动把它包回段落（被 `<a>` 包住的图片则不能裸写：行内 schema 下
+ * 链接会跟着段落一起丢，交给下方按 schema 兜底）。
+ */
+const IMAGE_ONLY = /^(?:<img [^>]*>)+$/;
+/** 首块是图片（可能被链接包住）：列表项必须先用空段落打头。 */
+const LEADING_IMAGE = /^(?:<a [^>]*>)*<img[\s>]/;
 
 const isBlank = (line: string) => !line.trim();
 
@@ -734,7 +750,9 @@ function renderList(items: ListItem[], from: number): { html: string; next: numb
       body += nested.html;
       consumed = nested.next - 1;
     });
-    parts.push(`<li>${body}</li>`);
+    // 空列表项也要满足 `listItem: paragraph block*`：光写 `<li></li>` 会被
+    // `insertContent` 的 schema 校验拒绝（粘贴 Markdown 时直接抛 RangeError）。
+    parts.push(`<li>${body || '<p></p>'}</li>`);
     index = consumed + 1;
   }
 
@@ -767,12 +785,16 @@ function blocksToHTML(lines: string[], tight = false): string {
     buffer = [];
     if (!text) return;
     const inner = inlineToHTML(text);
+    const blockImages = IMAGE_ONLY.test(inner);
     if (tight && !html.length) {
-      if (emptyFirstParagraph) html.push('<p></p>');
-      html.push(emptyFirstParagraph ? `<p>${inner}</p>` : inner);
+      // 列表项必须以段落开头。首行若是块级图片（`- ![](...)`，可能整体被链接
+      // 包住），先补一个空段落，否则 `insertContent` 会拒绝 `<image, …>` 这个
+      // 内容序列。
+      if (emptyFirstParagraph || LEADING_IMAGE.test(inner)) html.push('<p></p>');
+      html.push(emptyFirstParagraph && !blockImages ? `<p>${inner}</p>` : inner);
       return;
     }
-    html.push(`<p>${inner}</p>`);
+    html.push(blockImages ? inner : `<p>${inner}</p>`);
   };
 
   // 列表项内容表达式是 `paragraph block*`：块不能打头，所以紧凑项里的第一个
@@ -860,7 +882,8 @@ function blocksToHTML(lines: string[], tight = false): string {
         body.push(lines[index]);
         index += 1;
       }
-      pushBlock(`<blockquote>${blocksToHTML(body)}</blockquote>`);
+      // 空引用同样要满足 `blockquote: block+`。
+      pushBlock(`<blockquote>${blocksToHTML(body) || '<p></p>'}</blockquote>`);
       continue;
     }
 
@@ -874,7 +897,13 @@ function blocksToHTML(lines: string[], tight = false): string {
         rows.push(tableCells(lines[index]));
         index += 1;
       }
-      const cell = (tag: string, value: string) => `<${tag}><p>${inlineToHTML(value)}</p></${tag}>`;
+      const cell = (tag: string, value: string) => {
+        const inner = inlineToHTML(value);
+        // 图片是块节点，单元格里不能再包段落；行内图片的 schema 由解析器兜底。
+        return IMAGE_ONLY.test(inner)
+          ? `<${tag}>${inner}</${tag}>`
+          : `<${tag}><p>${inner}</p></${tag}>`;
+      };
       const head = `<tr>${header.map((value) => cell('th', value)).join('')}</tr>`;
       const body = rows
         .map((row) => {

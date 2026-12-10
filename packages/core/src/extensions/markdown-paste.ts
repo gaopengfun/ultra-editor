@@ -17,20 +17,20 @@ export interface MarkdownPasteOptions {
   features: MarkdownPasteFeatures;
 }
 
-const IMAGE_SYNTAX = /!\[[^\]]*\]\(/;
-const TABLE_DIVIDER = /\|\s*:?-+:?\s*\|/;
-const FENCE = /^\s{0,3}(?:```|~~~)/m;
-
 /**
  * 转换结果会含 schema 不支持的节点时，宁可不接管。
  *
  * 原样落地只是「没变富文本」，插图/表格被 ProseMirror 静默丢弃却是真的丢内容。
+ *
+ * 判断必须基于**解析结果**而不是源文本的启发式正则：`| --- |` 可以是省略外侧
+ * 竖线的表格，围栏可以嵌在引用里，行首锚定的正则都看不见，转换后 schema 又
+ * 接不住。
  */
-function canRepresent(text: string, features: MarkdownPasteFeatures): boolean {
+function canRepresent(html: string, features: MarkdownPasteFeatures): boolean {
   return !(
-    (features.image === false && IMAGE_SYNTAX.test(text)) ||
-    (features.table === false && TABLE_DIVIDER.test(text)) ||
-    (features.codeBlock === false && FENCE.test(text))
+    (features.image === false && /<img[\s>]/.test(html)) ||
+    (features.table === false && /<table[\s>]/.test(html)) ||
+    (features.codeBlock === false && /<pre[\s>]/.test(html))
   );
 }
 
@@ -70,16 +70,29 @@ export const MarkdownPaste = Extension.create<MarkdownPasteOptions>({
 
             const text = clipboard.getData('text/plain');
             if (!text || !looksLikeMarkdown(text)) return false;
-            // 关掉的 feature 对应的语法不能接管：转换出来的节点没有 schema 承接，
-            // ProseMirror 会把它连同内容一起丢掉。
-            if (!canRepresent(text, options.features)) return false;
 
             // Inside a code block, plain text is exactly the point — pasting a
             // Markdown sample there must not turn it into headings and lists.
-            if (view.state.selection.$from.parent.type.name === 'codeBlock') return false;
+            // 行内 `code` 与代码块同理：斜杠命令也同时检查 marks / storedMarks。
+            const { $from } = view.state.selection;
+            const { storedMarks } = view.state;
+            if ($from.parent.type.name === 'codeBlock') return false;
+            if ($from.marks().some((mark) => mark.type.spec.code)) return false;
+            if (storedMarks?.some((mark) => mark.type.spec.code)) return false;
+
+            let html: string;
+            try {
+              html = markdownToHTML(text);
+            } catch {
+              // 上千层嵌套会爆栈；交给默认粘贴按字面文本落地，至少不丢内容。
+              return false;
+            }
+            // 关掉的 feature 对应的语法不能接管：转换出来的节点没有 schema 承接，
+            // ProseMirror 会把它连同内容一起丢掉。
+            if (!canRepresent(html, options.features)) return false;
 
             event.preventDefault();
-            editor.commands.insertContent(markdownToHTML(text));
+            editor.commands.insertContent(html);
             return true;
           }
         }

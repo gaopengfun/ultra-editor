@@ -68,6 +68,47 @@ describe('markdown paste', () => {
     expect(html).toContain('```');
   });
 
+  it('leaves a table without outer pipes as text when the table extension is off', () => {
+    editor = makeEditor('<p></p>', { features: { table: false } });
+
+    // 省略外侧竖线的写法同样是表格；行首锚定的正则会漏判，转换后结构全丢。
+    const html = paste(editor, { 'text/plain': 'a | b\n--- | ---\n1 | 2' });
+
+    expect(html).toContain('a | b');
+    expect(html).not.toContain('<table');
+  });
+
+  it('leaves a fenced block inside a quote as text when the code block extension is off', () => {
+    editor = makeEditor('<p></p>', { features: { codeBlock: false } });
+
+    const html = paste(editor, { 'text/plain': '> ```js\n> const a = 1;\n> ```' });
+
+    expect(html).toContain('```js');
+    expect(html).not.toContain('<pre');
+  });
+
+  it('stays out of the way inside inline code', () => {
+    editor = makeEditor('<p><code>abc</code></p>');
+    editor.commands.setTextSelection(2);
+
+    const html = paste(editor, { 'text/plain': '# 标题' });
+
+    expect(html).not.toContain('<h1>');
+    expect(html).toContain('# 标题');
+  });
+
+  it('stays out of the way with a pending code mark on an empty selection', () => {
+    editor = makeEditor('<p></p>');
+    editor.commands.setTextSelection(1);
+    editor.commands.toggleCode();
+    expect(editor.state.storedMarks?.some((mark) => mark.type.spec.code)).toBe(true);
+
+    const html = paste(editor, { 'text/plain': '# 标题' });
+
+    expect(html).not.toContain('<h1>');
+    expect(html).toContain('# 标题');
+  });
+
   it('still converts when the disabled features are not used by the text', () => {
     editor = makeEditor('<p></p>', {
       features: { image: false, table: false, codeBlock: false }
@@ -135,6 +176,15 @@ describe('markdown paste', () => {
     editor.commands.clearContent();
     on = true;
     expect(paste(editor, { 'text/plain': '# 标题' })).toContain('<h1>标题</h1>');
+  });
+
+  it('falls back to literal text when the input nests too deeply to parse', () => {
+    editor = makeEditor('<p></p>');
+    // 约两千层引用会把递归解析器打到爆栈；粘贴必须退化成字面文本。
+    const text = `${'> '.repeat(3000)}x`;
+
+    expect(() => paste(editor, { 'text/plain': text })).not.toThrow();
+    expect(editor.getHTML()).toContain('x');
   });
 
   it('ignores a paste event carrying no clipboard at all', () => {
