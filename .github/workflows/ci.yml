@@ -8,6 +8,11 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    strategy:
+      # 发布包的 engines 声明了 20.19 与 22.12；只测 22 会用 require(esm)
+      # 的新行为掩盖 CJS 产物在 20.19 上的问题（20.19 恰好是默认开启它的版本）。
+      matrix:
+        node-version: [20.19, 22]
     steps:
       - uses: actions/checkout@v4
 
@@ -15,7 +20,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: ${{ matrix.node-version }}
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
