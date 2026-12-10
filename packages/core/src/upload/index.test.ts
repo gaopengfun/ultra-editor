@@ -132,3 +132,13 @@ describe('formatSize', () => {
     expect(formatSize(1024)).toBe('0.00MB');
   });
 });
+
+describe('dataUrlUpload outside the browser', () => {
+  it('rejects with a clear error instead of ReferenceError', async () => {
+    vi.stubGlobal('window', undefined);
+    vi.stubGlobal('document', undefined);
+
+    await expect(dataUrlUpload(new Blob(['x']))).rejects.toThrow(/requires-browser/);
+    vi.unstubAllGlobals();
+  });
+});

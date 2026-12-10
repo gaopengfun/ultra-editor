@@ -1,3 +1,5 @@
+import { isBrowser } from '../utils/env';
+
 /**
  * The single seam between ultra-editor and your backend. The SDK never knows
  * your upload URL, your auth scheme, or your HTTP client — you hand it a
@@ -37,13 +39,16 @@ export interface UploadOptions {
  * Good enough for demos and local drafts, wrong for production — a 2 MB photo
  * becomes 2.7 MB of base64 inside your HTML. The docs say so loudly.
  */
-export const dataUrlUpload: UploadHandler = (file) =>
-  new Promise((resolve, reject) => {
+export const dataUrlUpload: UploadHandler = (file) => {
+  // 服务端没有 FileReader；给出可读的错误，而不是 ReferenceError。
+  if (!isBrowser()) return Promise.reject(new Error('upload-requires-browser'));
+  return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
     reader.onerror = () => reject(new Error('read-failed'));
     reader.readAsDataURL(file);
   });
+};
 
 /**
  * Default image fetcher. Pulling the bytes through fetch (rather than pointing

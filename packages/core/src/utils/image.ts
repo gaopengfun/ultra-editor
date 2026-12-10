@@ -1,5 +1,6 @@
 import type { ImageFetcher } from '../upload';
 import { defaultImageFetcher } from '../upload';
+import { isBrowser } from './env';
 
 /**
  * Pull the source through fetch and hand the canvas a same-origin object URL.
@@ -24,6 +25,8 @@ async function srcToObjectUrl(
 }
 
 export function loadImage(url: string): Promise<HTMLImageElement> {
+  // 服务端没有 Image 构造函数；给出可读的错误，而不是 ReferenceError。
+  if (!isBrowser()) return Promise.reject(new Error('image-loading-requires-browser'));
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
