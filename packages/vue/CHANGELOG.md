@@ -1,5 +1,96 @@
 # @ultra-editor/vue
 
+## 1.2.1
+
+### Patch Changes
+
+- d41c99f: - 选区气泡新增纯键盘路径：`Alt+F10` 聚焦工具栏，方向键 / Home / End 漫游，
+  `Esc` 收起并把焦点还给编辑器；`role="toolbar"` + roving tabindex，AI 子菜单
+  支持方向键导航。`Tab` 继续保持列表缩进语义，不作为浮层入口。
+  - 新增 `Mod+K` 打开链接对话框（与主流编辑器一致）。
+  - 新增 i18n 文案 `toolbar.selection`（中英）。
+- d56c7f2: 修复 Markdown 往返、AI 流式与只读边界的若干正确性问题：
+
+  - Markdown：宿主自定义 textblock 的块首语法字符（`#`、`-`、`1.`、`>`）现在与段落
+    一样转义，源码模式一进一出不再把 `lede` 之类的节点换成标题 / 列表 / 引用。
+  - Markdown：链接 / 图片的 destination 与 title 里的反引号会转义，不再被解析成
+    代码段；链接包住行内图片时也保留链接。
+  - Markdown：块级图片不再被包进段落（源码模式往返不再多出空段落）；行首的
+    `===` 会转义，不再被读成 setext 标题；语言名含反引号的代码块改用波浪号围栏。
+  - Markdown：空列表项、空引用、以块级图片开头的列表项都输出 schema 合法的 HTML，
+    粘贴这类 Markdown 不再抛 `RangeError` 丢内容。
+  - 安全：链接 / 图片的协议白名单改为检查反斜杠转义还原后的 URL，
+    `[x](javascript\:alert(1))` 不再绕过检查生成可执行的 `href`。
+  - AI 流式：`aiStreamSet` 的增量渲染先归一化 CRLF，跨 chunk 的 `\r\n\r\n` 段落
+    分隔不再被并成一段，也不再写入字面 `\r`；流式与丢弃事务不再触发 trailing-node
+    补段落。
+  - AI 转换：流式结果里的 CRLF 按段落 / 硬换行处理，不再把 `\r` 写进文档；预览按帧
+    合帧，长输出不再逐 chunk 全量重绘。
+  - AI 转换：光标型目标在宿主整篇替换文档后失效，接受结果时不再覆盖宿主刚写入
+    的内容；作者在光标处输入的文字也不会被 AI 结果替换。
+  - 幽灵补全：宿主在生成期间关闭补全后，在途建议会立即清除，`Tab` 不再接受。
+  - 代码块：`setEditable(false, false)` 不派发 update 时，语言选择器也不能改写只读
+    文档。
+  - Markdown：表格单元格里的嵌套块（列表/引用/分栏）拍平时用空格分隔，不再把相邻
+    词粘成一个；只含 `<` 的 URL 仍用 `<...>` 包裹，链接不再丢失；反斜杠转义覆盖
+    全部 ASCII 标点。
+  - Markdown 粘贴：feature 门禁改为检查解析结果（省略外侧竖线的表格、引用里的围栏
+    不再漏判），行内 `code` 中粘贴不再重构文档；极端嵌套导致解析爆栈时退化为字面
+    文本而不是丢内容。
+  - 图片缩放：只配置 `minHeight` 时不再用 `undefined` 覆盖库的默认最小宽度，非等比
+    拖拽不再静默失效。
+  - AI 转换：`write` 等 insert 型任务在 prompt 阶段文档变短后提交不再抛 `RangeError`；
+    只读编辑器上不会启动会写文档的生成。
+  - 链接对话框：打开期间宿主切只读后点「确定」不再改写文档。
+  - 浮层层级：斜杠面板与气泡 AI 子菜单接入叠放栈，一次 Escape 只关最上面那层，
+    不再连坐丢弃 AI 结果。
+  - 图片上传：构建后从未 `run()` 的命令链不再把图片偷偷插进后续事务；剪贴板同时
+    带富文本时交给默认粘贴，不再只取图片丢掉文字。
+  - 编辑器与阅读态样式对齐：代码块统一折行、表格上下间距一致、语言角标不再压住
+    首行；补上 `color-scheme` 与只读页主题底色。
+  - 裁剪器：窗口外松开鼠标后残留的拖拽监听会自行收尾，移动指针不再继续改裁剪框。
+
+- 8d63132: - 图片节点视图不再各自挂 `editor.on('update')` 与常驻 document 触摸监听：同一编辑器
+  只保留一个 update 监听，`touchend` / `touchcancel` 仅在一次触摸拖拽期间挂载。
+  - 斜杠面板把 `aria-controls` / `aria-expanded` / `aria-activedescendant` 挂到编辑器
+    元素上（焦点在编辑器里，挂在 listbox 上读屏器无效）。
+  - 文档补充 Markdown 往返的降级矩阵。
+- 0277c9f: - 双格式包为 CJS 消费者补齐 `.d.cts` 声明，相对导入补扩展名（`.js` / `.cjs`），
+  修复 `node16` / `nodenext` 下的 TS1479、TS2834、TS2307；发布构建关闭指向
+  未发布源码的 `declarationMap`。
+  - 新增 `@ultra-editor/core/utils` 纯工具入口：不引 Tiptap / ProseMirror，
+    只取浏览器判断、URL 白名单等工具时不再打包整棵编辑器依赖；扩展定义补
+    `/*#__PURE__*/` 标注，改善消费者 tree-shaking。
+  - 可访问性：表格/分栏网格选择器支持键盘导航与焦点归还，点选目标提升到 24×24；
+    toast live region 常驻；色域补 `role`；斜杠面板补 `aria-activedescendant`。
+  - 样式：新增打印样式（白底黑字、隐藏语言角标）；深色主题补 `color-scheme`；
+    muted / accent / placeholder 调整到 WCAG AA 对比度。
+  - CI 增加 Node 20.19 矩阵，覆盖 CJS `require(esm)` 的运行时行为。
+- 4b49fa8: - Markdown：下划线强调改为 run 级配对，词内与未配对的下划线保持字面，不再拼出
+  畸形标签；`_a__` 按 CommonMark 把剩余定界符留在标签外。
+  - 图片上传：粘贴图片会替换选中文字；代码块内粘贴 / 拖入图片落到代码块之后，
+    不再把代码块劈成两半。
+  - 表格行：拖拽期间被拖行被删除时放弃提交，不再把行高写到顶替上来的下一行。
+  - 浏览器工具：`loadImage` / `dataUrlUpload` 在服务端返回明确错误，而不是
+    `ReferenceError`。
+  - 源码模式：输入法组字期间不再把拼音中间态写进文档或 emit 给宿主。
+  - 两向绑定：宿主重新水合 `modelValue` 时保留光标位置，不再跳到文末。
+  - 只读：切只读时收起斜杠面板；AI 结果面板层级降到菜单之下，右键菜单可正常置顶。
+  - 多实例：`UePrompt` 的 input id 改为模块级计数，同页两个编辑器不再冲突。
+  - 裁切器：右键预取 chunk 失败不再产生未处理的 rejection。
+- 3df8478: - Markdown：代码段外层的 link / 强调 mark、块级图片外层的 link 都能往返，
+  不再被序列化器丢弃。
+  - 工具栏颜色块改为跟随光标处的文字颜色，不再显示「上次使用的颜色」。
+  - `insertColumns` 在只读编辑器上返回 `false`，与 `uploadImages` 一致。
+  - 输入框/按钮边框新增 `--ue-border-strong` token，达到 WCAG 1.4.11 的 3:1。
+- Updated dependencies [d41c99f]
+- Updated dependencies [d56c7f2]
+- Updated dependencies [8d63132]
+- Updated dependencies [0277c9f]
+- Updated dependencies [4b49fa8]
+- Updated dependencies [3df8478]
+  - @ultra-editor/core@1.2.1
+
 ## 1.2.0
 
 ### Minor Changes
