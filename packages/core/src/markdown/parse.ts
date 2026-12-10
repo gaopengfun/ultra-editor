@@ -291,65 +291,41 @@ const isNonSpace = (text: string, at: number) => at < text.length && !/\s/.test(
 /** 正则 `\b` 使用的词字符集合。 */
 const WORD_CHAR = /[0-9A-Za-z_]/;
 
-interface EmphasisRule {
-  /** 同一趟里可互相配对的定界符；同一位置最多命中一个。 */
-  delimiters: readonly string[];
-  /** 定界符之外的额外开标记条件，比如 `_` 的词边界。 */
-  canOpen?: (text: string, at: number) => boolean;
-  /** 定界符之外的额外收标记条件，比如 `_` 的词边界。 */
-  canClose?: (text: string, at: number) => boolean;
-  wrap: (inner: string) => string;
-}
-
 /**
- * 一趟线性扫描里完成一种强调的配对。
+ * 一趟线性扫描里完成 `~~` 的配对。
  *
- * 旧实现是四个惰性正则：每个开标记都要向后扫到串尾找收标记，一堆未配对的
+ * 旧实现是惰性正则：每个开标记都要向后扫到串尾找收标记，一堆未配对的
  * 定界符就能把整段拖成 O(n²)。收标记的位置只由字符本身决定，与开标记无关，
  * 所以当前位置找不到合法收标记时，之后任何开标记也不可能找到——把它记下来
- * 直接跳过该类型。配对成功的区间不会再被扫描，整趟是线性的。
+ * 直接跳过。配对成功的区间不会再被扫描，整趟是线性的。
  */
-function applyEmphasis(text: string, rule: EmphasisRule): string {
-  const { delimiters, canOpen, canClose, wrap } = rule;
-
-  const delimiterAt = (at: number): string | null => {
-    for (const delimiter of delimiters) {
-      if (text.startsWith(delimiter, at)) return delimiter;
-    }
-    return null;
-  };
-
-  const exhausted = new Set<string>();
+function applyStrikethrough(text: string): string {
+  const delimiter = '~~';
+  let exhausted = false;
   let out = '';
   let cursor = 0;
   for (let at = 0; at < text.length; at += 1) {
-    const delimiter = delimiterAt(at);
-    if (!delimiter || exhausted.has(delimiter)) continue;
+    if (exhausted || !text.startsWith(delimiter, at)) continue;
 
     const contentAt = at + delimiter.length;
     // 开标记后必须紧跟非空白（正则里的 `(?=\S)`），否则这个定界符只是字面字符。
     if (!isNonSpace(text, contentAt)) continue;
-    if (canOpen && !canOpen(text, at)) continue;
 
     // 正文至少一个字符，且结束前必须是非空白——收标记从 opener 之后第二个字符起找。
     let closer = -1;
     for (let end = contentAt + 1; end + delimiter.length <= text.length; end += 1) {
-      if (
-        text.startsWith(delimiter, end) &&
-        isNonSpace(text, end - 1) &&
-        (!canClose || canClose(text, end))
-      ) {
+      if (text.startsWith(delimiter, end) && isNonSpace(text, end - 1)) {
         closer = end;
         break;
       }
     }
 
     if (closer === -1) {
-      exhausted.add(delimiter);
+      exhausted = true;
       continue;
     }
 
-    out += text.slice(cursor, at) + wrap(text.slice(contentAt, closer));
+    out += text.slice(cursor, at) + `<s>${text.slice(contentAt, closer)}</s>`;
     cursor = closer + delimiter.length;
     at = cursor - 1; // 循环末尾的 `at += 1` 正好从收标记之后继续
   }
@@ -363,35 +339,15 @@ function applyEmphasis(text: string, rule: EmphasisRule): string {
  * escapes are already parked, and re-escaping would show the reader `&lt;code&gt;`.
  */
 function emphasize(escaped: string): string {
-  let text = applyEmphasis(escaped, {
-    delimiters: ['~~'],
-    wrap: (inner) => `<s>${inner}</s>`
-  });
-  // Underscores keep their word-boundary rules, which is why they stay in
-  // separate passes: `_` must not turn `snake_case_name` into italics.
-  text = applyEmphasis(text, {
-    delimiters: ['___'],
-    wrap: (inner) => `<em><strong>${inner}</strong></em>`
-  });
-  text = applyEmphasis(text, {
-    delimiters: ['__'],
-    wrap: (inner) => `<strong>${inner}</strong>`
-  });
-  // A lone `_` only opens emphasis at a word boundary, so `snake_case_name`
-  // stays a word rather than becoming italics with a stray underscore.
-  text = applyEmphasis(text, {
-    delimiters: ['_'],
-    canOpen: (source, at) => at === 0 || !WORD_CHAR.test(source[at - 1]),
-    canClose: (source, at) => at + 1 >= source.length || !WORD_CHAR.test(source[at + 1]),
-    wrap: (inner) => `<em>${inner}</em>`
-  });
+  let text = applyStrikethrough(escaped);
+  text = applyUnderscoreEmphasis(text);
   text = applyStarEmphasis(text);
   // Two trailing spaces: GFM's hard break.
   return text.replace(/ {2,}\n/g, '<br>');
 }
 
-/** One run of `*` delimiters, and the tags a match hangs on it. */
-interface StarRun {
+/** One run of delimiter characters, and the tags a match hangs on it. */
+interface DelimiterRun {
   /** Delimiters still unconsumed; the leftovers print literally. */
   length: number;
   canOpen: boolean;
@@ -403,39 +359,39 @@ interface StarRun {
 }
 
 /**
- * Pair `*` delimiter runs the way CommonMark does.
+ * Pair delimiter runs the way CommonMark does.
  *
- * The old code ran `***`, `**` and `*` as three independent passes. That made
- * adjacent runs from different nodes ambiguous: the serializer emits `**a**`
- * and `*b*` side by side as `**a***b*`, and the `***` pass then reads the
- * shared boundary as one triple run, turning `b` into `em > strong`. Treating
- * a maximal run as one unit and consuming from whichever side the neighbour
- * needs keeps `**a***b***c**` reading as strong / em / strong.
+ * The old code ran `___`, `__` and `_` (and `***`, `**`, `*`) as independent
+ * passes. That made adjacent runs from different nodes ambiguous: the
+ * serializer emits `**a**` and `*b*` side by side as `**a***b*`, and the
+ * `***` pass then reads the shared boundary as one triple run, turning `b`
+ * into `em > strong`. Three underscore passes had the mirror problem — later
+ * passes re-paired the tags an earlier one had emitted, producing malformed
+ * `<strong><em></strong></em>`. Treating a maximal run as one unit and
+ * consuming from whichever side the neighbour needs keeps
+ * `**a***b***c**` reading as strong / em / strong.
  *
  * Runs are matched with a stack of openers. Every match consumes at least one
  * delimiter from the closer, and an exhausted opener is popped for good, so
  * the whole scan is linear — the same guarantee the failed `**kwargs` case
  * relies on.
  */
-function applyStarEmphasis(text: string): string {
+function applyDelimiterRuns(
+  text: string,
+  char: string,
+  flank: (before: string, after: string) => { canOpen: boolean; canClose: boolean }
+): string {
   const texts: string[] = [];
-  const runs: StarRun[] = [];
+  const runs: DelimiterRun[] = [];
   let cursor = 0;
   for (let at = 0; at < text.length; at += 1) {
-    if (text[at] !== '*') continue;
+    if (text[at] !== char) continue;
     let end = at;
-    while (text[end] === '*') end += 1;
+    while (text[end] === char) end += 1;
     const before = at > 0 ? text[at - 1] : '';
     const after = end < text.length ? text[end] : '';
     texts.push(text.slice(cursor, at));
-    runs.push({
-      length: end - at,
-      // CommonMark's flanking rules reduce to these checks for `*`.
-      canOpen: after !== '' && !/\s/.test(after),
-      canClose: before !== '' && !/\s/.test(before),
-      openTags: [],
-      closeTags: []
-    });
+    runs.push({ length: end - at, ...flank(before, after), openTags: [], closeTags: [] });
     cursor = end;
     at = end - 1;
   }
@@ -464,9 +420,29 @@ function applyStarEmphasis(text: string): string {
   for (let index = 0; index < runs.length; index += 1) {
     const run = runs[index];
     out +=
-      run.closeTags.join('') + '*'.repeat(run.length) + run.openTags.join('') + texts[index + 1];
+      run.closeTags.join('') + char.repeat(run.length) + run.openTags.join('') + texts[index + 1];
   }
   return out;
+}
+
+/** `*`: CommonMark's flanking rules reduce to "non-space on the relevant side". */
+function applyStarEmphasis(text: string): string {
+  return applyDelimiterRuns(text, '*', (before, after) => ({
+    canOpen: after !== '' && !/\s/.test(after),
+    canClose: before !== '' && !/\s/.test(before)
+  }));
+}
+
+/**
+ * `_` keeps its word-boundary rules on top of the flanking ones, so
+ * `snake_case_name` stays a word rather than becoming italics with a stray
+ * underscore. One run-based pass replaces the old `___` / `__` / `_` passes.
+ */
+function applyUnderscoreEmphasis(text: string): string {
+  return applyDelimiterRuns(text, '_', (before, after) => ({
+    canOpen: after !== '' && !/\s/.test(after) && (before === '' || !WORD_CHAR.test(before)),
+    canClose: before !== '' && !/\s/.test(before) && (after === '' || !WORD_CHAR.test(after))
+  }));
 }
 
 /**
