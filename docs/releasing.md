@@ -45,6 +45,7 @@ npm view @ultra-editor/vue version
 - `exports` 的 `import` 条件指向 `.d.ts`，`require` 条件指向 `.d.cts`：包是 `"type": "module"`，CJS 消费者若解析到 `.d.ts` 会被 TypeScript 判成 ESM（TS1479）。
 - 发布构建关闭 `declarationMap`（映射指向未随包发布的 `src`）；JS sourcemap 自带 `sourcesContent`，调试信息不丢。
 - `pnpm test:dist` 会递归校验 `exports` 的每个 `types` / `default` 目标，并断言 `require.types` 以 `.d.cts` 结尾——新增入口漏配会在这里失败。
+- `pnpm test:pack` 用 `pnpm pack` 产出的**真实 tarball** 跑 `publint` 与 `attw`（Node 16+ 解析模式），覆盖 `test:dist` 看不到的打包后行为（`files` 清单、exports 条件、类型落点）。
 
 ## 2. 一次性配置
 
