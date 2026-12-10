@@ -1,6 +1,6 @@
 import { Extension, type Editor } from '@tiptap/core';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
-import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state';
 import { Mapping } from '@tiptap/pm/transform';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { EditorView } from '@tiptap/pm/view';
@@ -46,6 +46,9 @@ declare module '@tiptap/core' {
 
 interface UploadRequest {
   files: File[];
+  /** 承载这次上传的事务；只有它真正 apply 过，批次才允许被消费。 */
+  transaction: Transaction;
+  committed: boolean;
 }
 
 /**
@@ -180,7 +183,10 @@ export const ImageUpload = Extension.create<ImageUploadOptions>({
           // fire real network requests just to answer "is this possible?".
           if (!dispatch) return true;
 
-          uploadQueue(editor).push({ files: list });
+          // 链式命令在方法调用时就执行，但只有 `run()` 才会 dispatch；构建后
+          // 从未 run 的链会让批次悬在队列里。批次先标记为未提交，等承载 meta
+          // 的事务真正到达 `apply` 才允许消费。
+          uploadQueue(editor).push({ files: list, transaction: tr, committed: false });
           // 只在事务上留一个唤醒标记：队列在插件闭包里，链上的后续命令和
           // TrailingNode 的追加事务都不会把它覆盖或清空。不能在这里另
           // dispatch 事务——那会让 CommandManager 随后应用的 tr 与已变换的
@@ -204,6 +210,13 @@ export const ImageUpload = Extension.create<ImageUploadOptions>({
         state: {
           init: () => ({ decorations: DecorationSet.empty }),
           apply(tr, current) {
+            // 承载上传 meta 的事务真正落地：这条批次才有资格被 `view.update`
+            // 消费。没走到这里说明那条链从未 run。
+            if (tr.getMeta(uploadKey) === true) {
+              queue.forEach((request) => {
+                if (request.transaction === tr) request.committed = true;
+              });
+            }
             if (pending.length) {
               pending.forEach((request) => request.mapping.appendMapping(tr.mapping));
             }
@@ -246,7 +259,11 @@ export const ImageUpload = Extension.create<ImageUploadOptions>({
               if (!queue.length) return;
               // 读取即失效：同一 tick 里可能触发多次 view.update，不清空会重复上传。
               // 先清空再启动，即使某批文件的 onError 抛错，队列也不会残留。
-              const requests = queue.splice(0);
+              // 未提交的批次属于不会 dispatch 的链，直接丢弃，不能留到下一次事务
+              // 再唤醒——那会把用户从没要求过的图片插进文档。
+              const requests = queue.filter((request) => request.committed);
+              queue.length = 0;
+              if (!requests.length) return;
               // 这里读到的是整条链 run 完后的最终选区（链尾可能移动过选区），
               // 不会像命令执行时那样停留在链起点。
               const pos = currentView.state.selection.from;
@@ -283,8 +300,12 @@ export const ImageUpload = Extension.create<ImageUploadOptions>({
 
           handlePaste(view, event) {
             if (!view.editable) return false;
-            const files = imagesFromClipboard(event.clipboardData?.items);
+            const clipboard = event.clipboardData;
+            const files = imagesFromClipboard(clipboard?.items);
             if (!files.length) return false;
+            // 剪贴板同时带富文本（从 Word / 网页复制「段落 + 图片」）时，源应用
+            // 已经表达了完整内容；只取图片会把文字静默丢掉。交给默认粘贴。
+            if (clipboard?.getData('text/html')) return false;
             event.preventDefault();
             startUploads(view, files, options, view.state.selection.from);
             return true;

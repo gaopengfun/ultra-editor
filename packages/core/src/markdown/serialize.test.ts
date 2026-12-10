@@ -202,6 +202,16 @@ describe('document to markdown', () => {
     expect(markdownToHTML(toMarkdown(html))).toContain('href="https://x.com/a\\*b"');
   });
 
+  it('keeps a backtick in a link destination and title', () => {
+    // 反引号不转义时，解析器的代码段扫描会先把它配成 `<code>`，URL / 标题
+    // 里就混进标记。
+    const html = '<p><a href="https://x.com/a`b" title="t`t">x</a></p>';
+    const markdown = toMarkdown(html);
+    expect(markdown).toBe('[x](https://x.com/a\\`b "t\\`t")');
+    expect(markdownToHTML(markdown)).toContain('href="https://x.com/a`b"');
+    expect(markdownToHTML(markdown)).toContain('title="t`t"');
+  });
+
   it('writes a link with no href as its text', () => {
     const editor = editorWith('<p>文字</p>');
     editor.chain().selectAll().setMark('link', { href: null }).run();
@@ -287,9 +297,28 @@ describe('document to markdown', () => {
     );
   });
 
+  it('wraps a URL that only contains a left angle bracket', () => {
+    // 只有 `>` 才让 `<...>` 无解；只有 `<` 时仍应包裹，否则空格/未配对括号
+    // 会把这个链接读成字面文本。
+    const html = '<p><a href="a b<c">t</a></p>';
+    const markdown = toMarkdown(html);
+    expect(markdown).toBe('[t](<a b<c>)');
+    expect(markdownToHTML(markdown)).toContain('href="a b&lt;c"');
+  });
+
   it('leaves a URL with balanced parentheses bare', () => {
     expect(toMarkdown('<p><a href="https://x.com/a(b)">t</a></p>')).toBe('[t](https://x.com/a(b))');
     expect(toMarkdown('<p><a href="https://x.com/a">t</a></p>')).toBe('[t](https://x.com/a)');
+  });
+
+  it('separates words when a cell holds nested blocks', () => {
+    // 单元格不能放列表，但拍平时必须留空格；否则两项 `a`、`b` 粘成 `ab`。
+    const html =
+      '<table><tbody><tr><th><p>h</p></th></tr><tr><td><ul><li><p>a</p></li>' +
+      '<li><p>b</p></li></ul></td></tr></tbody></table>';
+
+    expect(toMarkdown(html)).toBe('| h |\n| --- |\n| a b |');
+    expect(markdownToHTML(toMarkdown(html))).toContain('<td><p>a b</p></td>');
   });
 
   it('pads a row that a merged cell left short', () => {
@@ -342,7 +371,7 @@ describe('document to markdown', () => {
     // 的惰性续行、嵌套空项整个丢失。空行后的空标记才能开出一个新的嵌套项。
     const html = '<ul><li><p>a</p><ul><li><p></p></li></ul></li></ul>';
     expect(toMarkdown(html)).toBe('- a\n\n  -');
-    expect(markdownToHTML('- a\n\n  -')).toBe('<ul><li>a<ul><li></li></ul></li></ul>');
+    expect(markdownToHTML('- a\n\n  -')).toBe('<ul><li>a<ul><li><p></p></li></ul></li></ul>');
     expect(roundTrip('- a\n\n  -')).toBe('- a\n\n  -');
   });
 
@@ -350,16 +379,15 @@ describe('document to markdown', () => {
     const html = '<ul><li><p>a</p><ul><li><p></p></li><li><p>b</p></li></ul></li></ul>';
     expect(toMarkdown(html)).toBe('- a\n\n  -\n  - b');
     expect(markdownToHTML('- a\n\n  -\n  - b')).toBe(
-      '<ul><li>a<ul><li></li><li>b</li></ul></li></ul>'
+      '<ul><li>a<ul><li><p></p></li><li>b</li></ul></li></ul>'
     );
     expect(roundTrip('- a\n\n  -\n  - b')).toBe('- a\n\n  -\n  - b');
   });
 
   it('keeps an image after an empty leading paragraph inside the item', () => {
     expect(toMarkdown('<ul><li><p></p><img src="/a.png"></li></ul>')).toBe('-\n  ![](/a.png)');
-    expect(markdownToHTML('-\n  ![](/a.png)')).toBe(
-      '<ul><li><p></p><p><img src="/a.png"></p></li></ul>'
-    );
+    // 图片是块节点，不能再包一层段落：包了会被提出段落、留下空段落。
+    expect(markdownToHTML('-\n  ![](/a.png)')).toBe('<ul><li><p></p><img src="/a.png"></li></ul>');
     expect(roundTrip('-\n  ![](/a.png)')).toBe('-\n  ![](/a.png)');
   });
 
@@ -447,6 +475,19 @@ describe('document to markdown', () => {
     expect(toMarkdown('<pre><code>```</code></pre>')).toBe('````\n```\n````');
   });
 
+  it('uses a tilde fence when the language contains a backtick', () => {
+    // 反引号围栏的 info 里不能出现反引号，否则整块退回成段落、代码丢失。
+    const html = '<pre><code class="language-a`b">x</code></pre>';
+    expect(toMarkdown(html)).toBe('~~~a`b\nx\n~~~');
+    expect(markdownToHTML(toMarkdown(html))).toBe(html);
+  });
+
+  it('escapes a line that would read back as a setext underline', () => {
+    // 段落里的一行 `===` 是 setext 下划线；不转义的话整段会变成标题。
+    expect(toMarkdown('<p>title<br>===</p>')).toBe('title  \n\\===');
+    expect(markdownToHTML('title  \n\\===')).toBe('<p>title<br>===</p>');
+  });
+
   it('writes an image, preferring its caption as the alt text', () => {
     expect(toMarkdown('<p><img src="/a.png" alt="图"></p>')).toBe('![图](/a.png)');
     expect(
@@ -458,6 +499,20 @@ describe('document to markdown', () => {
 
   it('writes an image with neither caption nor alt', () => {
     expect(toMarkdown('<img src="/a.png">')).toBe('![](/a.png)');
+  });
+
+  it('does not grow an empty paragraph around a block image', () => {
+    // 图片是块节点；解析器若把 `![...]` 包进 `<p>`，ProseMirror 会把它提出
+    // 段落、留下一个空段落，源码模式一次往返就多出一段。
+    expect(markdownToHTML('![a](/a.png)')).toBe('<img src="/a.png" alt="a">');
+  });
+
+  it('keeps a block image inside a quote, a list item and a table cell', () => {
+    expect(markdownToHTML('> ![](/a.png)')).toBe('<blockquote><img src="/a.png"></blockquote>');
+    expect(markdownToHTML('- x\n\n  ![](/a.png)')).toBe('<ul><li>x<img src="/a.png"></li></ul>');
+    expect(markdownToHTML('| h |\n| --- |\n| ![](/a.png) |')).toBe(
+      '<table><tbody><tr><th><p>h</p></th></tr><tr><td><img src="/a.png"></td></tr></tbody></table>'
+    );
   });
 
   it('carries an image title across', () => {
@@ -665,6 +720,12 @@ describe('document to markdown, beyond the shipped schema', () => {
     expect(toMarkdownWith('<p>前 <img src="/a.png" alt="图"> 后</p>')).toBe('前 ![图](/a.png) 后');
   });
 
+  it('keeps a link that wraps an inline image', () => {
+    const html = '<p><a href="https://x.com"><img src="/a.png" alt="图"></a></p>';
+    expect(toMarkdownWith(html)).toBe('[![图](/a.png)](https://x.com)');
+    expect(markdownToHTML(toMarkdownWith(html))).toBe(html);
+  });
+
   it('keeps the words around an inline node it has no syntax for', () => {
     expect(toMarkdownWith('<p>前 <span class="chip"></span> 后</p>')).toBe('前  后');
   });
@@ -676,6 +737,16 @@ describe('document to markdown, beyond the shipped schema', () => {
 
   it('writes the text of a textblock it does not know', () => {
     expect(toMarkdownWith('<p class="lede">导语</p>')).toBe('导语');
+  });
+
+  it('escapes block syntax at the start of a textblock it does not know', () => {
+    // 自定义 textblock 与段落一样可能以 Markdown 语法字符开头；不转义的话
+    // 源码模式退出时 `lede` 会变成标题 / 列表 / 引用，节点类型被静默换掉。
+    expect(toMarkdownWith('<p class="lede"># 导语</p>')).toBe('\\# 导语');
+    expect(toMarkdownWith('<p class="lede">- 导语</p>')).toBe('\\- 导语');
+    expect(toMarkdownWith('<p class="lede">1. 导语</p>')).toBe('1\\. 导语');
+    expect(toMarkdownWith('<p class="lede">> 导语</p>')).toBe('\\> 导语');
+    expect(markdownToHTML(toMarkdownWith('<p class="lede"># 导语</p>'))).toBe('<p># 导语</p>');
   });
 
   it('drops an unknown wrapper whose contents are empty', () => {

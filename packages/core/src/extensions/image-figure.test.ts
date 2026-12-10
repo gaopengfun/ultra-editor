@@ -523,6 +523,17 @@ describe('ImageFigure node view guards', () => {
     expect(nodeView.minSize).toEqual({ width: 60, height: 8 });
   });
 
+  it('keeps the library default minimum width when only a height is configured', () => {
+    // 只传 height 时不能再把 width: undefined 塞进库选项，否则非等比缩放
+    // `Math.max(undefined, w)` 得到 NaN。
+    const editor = makeEditor('<img src="/a.png">', {
+      resize: { enabled: true, alwaysPreserveAspectRatio: false, minHeight: 40 }
+    });
+    const nodeView = detachedNodeView(editor);
+
+    expect(nodeView.minSize).toEqual({ width: 8, height: 40 });
+  });
+
   it('honours an explicit minimum height', () => {
     const editor = makeEditor('<img src="/a.png">', {
       resize: { ...DEFAULT_IMAGE_RESIZE, minHeight: 40 }

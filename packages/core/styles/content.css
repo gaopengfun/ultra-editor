@@ -12,6 +12,9 @@
 
 .ue-content {
   color: var(--ue-text);
+  /* 只读页也据此获得主题底色；编辑态本来就在 .ultra-editor .ue-content 里
+     画了同一个值。 */
+  background: var(--ue-surface);
   font-family: var(--ue-font);
   line-height: 1.75;
   word-break: break-word;
@@ -115,6 +118,9 @@
   position: relative;
   margin: 1em 0;
   padding: 12px 14px;
+  /* 编辑态由 Tiptap 注入 `pre-wrap`；显式写出来，只读页才会与编辑器同样折行，
+     长行不会变成横向滚动、行数也对不上。 */
+  white-space: pre-wrap;
   overflow-x: auto;
   background: var(--ue-code-bg);
   color: var(--ue-code-fg);
@@ -133,6 +139,12 @@
    already saying it), so without this every code block being edited wore one. */
 .ue-content pre:not([data-language])::after {
   content: none;
+}
+
+/* 让出语言角标的高度，否则首行会被压在角标下面（编辑器里的 <pre> 不带
+   data-language，由代码栏占位，不受影响）。 */
+.ue-content pre[data-language] {
+  padding-top: 34px;
 }
 
 .ue-content pre::after {
@@ -253,6 +265,12 @@
 .ue-content .tableWrapper {
   margin: 1em 0;
   overflow-x: auto;
+}
+
+/* 编辑器把表格包进滚动容器，阅读态没有这层；两层 margin 叠加会让编辑态的
+   表格上下留白是阅读态的 2 倍。 */
+.ue-content .tableWrapper > table {
+  margin: 0;
 }
 
 .ue-content table {

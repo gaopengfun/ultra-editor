@@ -321,6 +321,36 @@ describe('useAi — writing into the document', () => {
     expect(editor.value?.isEditable).toBe(false);
   });
 
+  it('refuses to start an insert generation on a read-only editor', async () => {
+    const step = stepProvider();
+    const { ai, state, editable, html } = harness('<p>正文</p>', step.provider);
+    editable.value = false;
+
+    ai.start('write');
+    state.instruction = '写';
+    ai.submit();
+
+    expect(step.requests).toHaveLength(0);
+    expect(html()).toBe('<p>正文</p>');
+    expect(state.open).toBe(false);
+    expect(state.phase).toBe('idle');
+  });
+
+  it('survives the document shrinking while a write prompt is open', async () => {
+    const step = stepProvider();
+    const { ai, state, editor } = harness('<p>正文</p>', step.provider);
+
+    ai.start('write');
+    // insert 模式的 prompt 阶段没有 followEdits；文档变短后 target 会越界。
+    editor.value?.commands.clearContent();
+    state.instruction = '写';
+    expect(() => ai.submit()).not.toThrow();
+
+    await step.emit('内容');
+    await step.end();
+    expect(state.phase).toBe('done');
+  });
+
   it('unlocks to what the host wants now, not to what was true when it locked', async () => {
     const step = stepProvider();
     const { ai, editor, editable } = harness('<p>正文</p>', step.provider);
@@ -602,6 +632,133 @@ describe('useAi — transforming a selection', () => {
 
     expect(step.requests[0].text).toBe('');
     await step.end();
+  });
+
+  it('drops a queued transform render from an abandoned run', async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+    const sync: AIProvider = {
+      async *stream() {
+        yield '甲';
+      }
+    };
+    const { ai, state, select } = harness('<p>第一段落</p>', sync);
+
+    select(1, 5);
+    ai.start('translate');
+    state.instruction = 'English';
+    ai.submit();
+    // 让 chunk 到达并排队一帧，然后在帧执行前丢弃这次生成。
+    await tick();
+    expect(frames.length).toBeGreaterThan(0);
+    ai.discard();
+    frames.forEach((frame) => frame(0));
+
+    expect(state.text).toBe('');
+  });
+
+  it('coalesces a synchronous burst of transform chunks into one frame', async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+    const sync: AIProvider = {
+      async *stream() {
+        yield '甲';
+        yield '乙';
+      }
+    };
+    const { ai, state, select } = harness('<p>第一段落</p>', sync);
+
+    select(1, 5);
+    ai.start('translate');
+    state.instruction = 'English';
+    ai.submit();
+    await tick();
+
+    // 两个 chunk 落在同一帧里：第二个只更新待渲染文本，不再排队。
+    expect(state.text).toBe('甲乙');
+    frames.forEach((frame) => frame(0));
+  });
+
+  it('invalidates a target collapsed by an earlier step of the same transaction', () => {
+    const step = stepProvider();
+    const { ai, state, editor, select } = harness('<p>abcdef</p>', step.provider);
+
+    select(2, 5);
+    ai.start('translate');
+    // 一条事务里先把选区整段删掉（端点合并），再插入新内容：目标必须失效。
+    editor.value?.chain().deleteRange({ from: 2, to: 5 }).insertContentAt(2, 'X').run();
+    state.instruction = 'English';
+    ai.submit();
+
+    expect(step.requests).toHaveLength(0);
+    expect(state.phase).toBe('error');
+  });
+
+  it('does not write back after a collapsed target is swallowed by a full replacement', async () => {
+    const step = stepProvider();
+    const { ai, state, editor, select, html } = harness('<p>第一段落</p>', step.provider);
+
+    select(3);
+    ai.start('translate');
+    // 宿主整篇换文档：光标型目标随旧文档一起消失，不能再往新文档里写。
+    editor.value?.commands.setContent('<p>完全不同的一篇长文档内容</p>');
+    state.instruction = 'English';
+    ai.submit();
+
+    expect(step.requests).toHaveLength(0);
+    expect(state.phase).toBe('error');
+    expect(html()).toBe('<p>完全不同的一篇长文档内容</p>');
+    expect(ai.accept()).toBe(false);
+  });
+
+  it('inserts at the moved caret instead of replacing what the author typed', async () => {
+    const step = stepProvider();
+    const { ai, editor, select, html } = harness('<p>ab</p>', step.provider);
+
+    select((editor.value as Editor).state.doc.content.size - 1);
+    ai.start('translate');
+    editor.value?.commands.insertContent('NEW');
+    (ai.state as { instruction: string }).instruction = 'English';
+    ai.submit();
+    await step.emit('译文');
+    await step.end();
+    ai.accept();
+
+    expect(html()).toBe('<p>ab译文NEW</p>');
+  });
+
+  it('turns CRLF in a block suggestion into paragraph breaks', async () => {
+    const step = stepProvider();
+    const { ai, select, html } = harness('<p>第一段落</p>', step.provider);
+
+    select(1, 5);
+    ai.start('improve');
+    await step.emit('甲\r\n\r\n乙');
+    await step.end();
+    ai.accept();
+
+    expect(html()).toBe('<p>甲</p><p>乙</p>');
+  });
+
+  it('turns CRLF in an inline suggestion into a hard break', async () => {
+    const step = stepProvider();
+    const { ai, select, html } = harness('<p>第一段落</p>', step.provider);
+
+    select(2, 4);
+    ai.start('improve');
+    await step.emit('甲\r\n乙');
+    await step.end();
+    ai.accept();
+
+    expect(html()).toBe('<p>第甲<br>乙落</p>');
   });
 
   it('reports false when a transform produced no text', () => {

@@ -526,6 +526,9 @@ export const UltraCodeBlock = CodeBlockLowlight.extend<UltraCodeBlockOptions>({
       });
 
       function setLanguage(next: string | null) {
+        // `setEditable(false, false)` 不派发 update，`syncEditable` 收不到通知，
+        // 选择器会保持可用；守卫必须在写入入口上，不能只依赖事件同步。
+        if (!editor.isEditable) return;
         const target = current();
         if (!target) return;
         editor.view.dispatch(

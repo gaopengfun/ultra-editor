@@ -32,8 +32,13 @@ const INLINE_ESCAPE = /([\\`*_[\]~])/g;
  */
 const ENTITY_REFERENCE = new RegExp(ENTITY_PATTERN, 'g');
 
-/** Markdown that only bites at the start of a line. `:` is here for table dividers. */
-const LEADING_SYMBOL = /^(\s*)([#>+\-|:])/;
+/**
+ * Markdown that only bites at the start of a line.
+ *
+ * `:` 是表格分隔行；`=` 是 setext 标题下划线——段落里的一行 `===` 会被读成
+ * 上一行的标题下划线，整段结构当场改变。
+ */
+const LEADING_SYMBOL = /^(\s*)([#>+\-|:=])/;
 const LEADING_NUMBER = /^(\s*)(\d+)([.)])/;
 
 /**
@@ -84,13 +89,13 @@ function destination(url: string): string {
     else if (char === ')' && --depth < 0) unbalanced = true;
   }
   const bareSurvives = !/\s/.test(url) && !unbalanced && depth === 0 && deepest <= 2;
-  // 解析器在扫描链接之前就处理反斜杠转义，所以 URL 里的字面 `\` 必须双写；
-  // 否则它会吃掉后一个字符（`a\*b` 回读成 `a*b`）。
-  const escaped = url.replace(/\\/g, '\\\\');
-  // An angle-wrapped destination cannot carry an angle bracket of its own, and
-  // the parser reads no escapes inside one — such a URL has no form that round
-  // trips, so it goes out bare rather than wrapped into something worse.
-  return bareSurvives || /[<>]/.test(url) ? escaped : `<${escaped}>`;
+  // 解析器在扫描链接之前先处理反斜杠转义与代码段，所以 URL 里的字面 `\` 与
+  // 反引号都必须转义：前者会被当成转义吃掉后一个字符（`a\*b` 回读成 `a*b`），
+  // 后者会被配成代码段，URL 里混进 `<code>` 标记。
+  const escaped = url.replace(/([\\`])/g, '\\$1');
+  // `<...>` 不能包含 `>`（会被截断），但可以包含 `<`；只有出现 `>` 时才不得不
+  // 裸写（DEST 字符类允许尖括号，但空白/未配对括号会丢链接）。
+  return bareSurvives || url.includes('>') ? escaped : `<${escaped}>`;
 }
 
 /**
@@ -102,7 +107,9 @@ function destination(url: string): string {
  * 双写的反斜杠最终只还原成一个。
  */
 function escapeTitle(value: string): string {
-  return value.replace(/([\\"])/g, '\\$1');
+  // 反引号同样要转义：标题在扫描代码段之后才被取出，未转义的反引号会被
+  // 配成代码段，标题里留下字面 `<code>`。
+  return value.replace(/([\\"`])/g, '\\$1');
 }
 
 /**
@@ -175,7 +182,11 @@ function serializeInline(node: ProseMirrorNode): string {
       return;
     }
     if (child.type.name === 'image') {
-      out += imageMarkdown(child);
+      const image = imageMarkdown(child);
+      // 图片可以整体作为链接（`[![alt](src)](href)`）；其余标记 Markdown
+      // 表达不了，仍按降级处理。
+      const link = child.marks.find((mark) => mark.type.name === 'link');
+      out += link ? applyMark(link, image) : image;
       return;
     }
     if (!child.isText) {
@@ -250,17 +261,29 @@ function prefixLines(text: string, first: string, rest = first): string {
     .join('\n');
 }
 
+/**
+ * Flatten a block subtree into cell text.
+ *
+ * 单元格里的列表 / 引用 / 分栏都是块，Markdown 的单元格放不下；但递归时必须
+ * 在块与块之间留空格，否则两个列表项的 `a`、`b` 会粘成一个词 `ab`。
+ */
+function flattenCellBlocks(parent: ProseMirrorNode): string {
+  const parts: string[] = [];
+  parent.forEach((child) => {
+    // 图片是块节点，可以直接坐在单元格里。交给 serializeInline 只会遍历它
+    // 空的子内容，图片就地消失。
+    if (child.type.name === 'image') parts.push(imageMarkdown(child));
+    else if (child.isTextblock) parts.push(serializeInline(child));
+    else parts.push(flattenCellBlocks(child));
+  });
+  return parts.filter(Boolean).join(' ');
+}
+
 /** One table row as a GFM pipe row. Cells cannot hold blocks, so they flatten. */
 function tableRow(row: ProseMirrorNode): string[] {
   const cells: string[] = [];
   row.forEach((cell) => {
-    const parts: string[] = [];
-    cell.forEach((block) =>
-      // 图片是块节点，可以直接坐在单元格里。交给 serializeInline 只会遍历它
-      // 空的子内容，图片就地消失。
-      parts.push(block.type.name === 'image' ? imageMarkdown(block) : serializeInline(block))
-    );
-    cells.push(foldBreaks(parts.join(' ').replace(/\|/g, '\\|')));
+    cells.push(foldBreaks(flattenCellBlocks(cell).replace(/\|/g, '\\|')));
   });
   return cells;
 }
@@ -358,25 +381,35 @@ function serializeBlocks(parent: ProseMirrorNode, depth: number): string {
   return blocks.join('\n\n');
 }
 
+/**
+ * A textblock's inline content on its own lines.
+ *
+ * 宿主自定义的 textblock（`lede`、figure caption……）与段落共享这一条路径：
+ * 块首的 `#`、`-`、`1.`、`>` 在 Markdown 里会被读成标题/列表/引用，段落与
+ * 自定义 textblock 若不转义，源码模式一进一出就会换掉节点类型。
+ */
+function serializeTextblock(node: ProseMirrorNode): string | null {
+  // A hard break with no text after it writes `  ` and nothing else, and a
+  // blank line is precisely how Markdown ends a paragraph — read back, such a
+  // line splits the paragraph in two instead of continuing it, which is the
+  // blank line the author never typed. Markdown cannot hold two breaks in a
+  // row, so dropping the empty one loses the smaller half: one line break
+  // rather than the paragraph itself.
+  const lines = serializeInline(node)
+    .split('\n')
+    .filter((line) => line.trim());
+  // `trimEnd` is for a break that trailed the paragraph: its two spaces have
+  // nothing left to break away from, and some renderers read them as one.
+  const text = lines.map(escapeLeading).join('\n').trimEnd();
+  // An empty paragraph carries no Markdown of its own; the blank line between
+  // blocks already says everything it would have.
+  return text || null;
+}
+
 function serializeBlock(node: ProseMirrorNode, depth: number): string | null {
   switch (node.type.name) {
-    case 'paragraph': {
-      // A hard break with no text after it writes `  ` and nothing else, and a
-      // blank line is precisely how Markdown ends a paragraph — read back, such a
-      // line splits the paragraph in two instead of continuing it, which is the
-      // blank line the author never typed. Markdown cannot hold two breaks in a
-      // row, so dropping the empty one loses the smaller half: one line break
-      // rather than the paragraph itself.
-      const lines = serializeInline(node)
-        .split('\n')
-        .filter((line) => line.trim());
-      // `trimEnd` is for a break that trailed the paragraph: its two spaces have
-      // nothing left to break away from, and some renderers read them as one.
-      const text = lines.map(escapeLeading).join('\n').trimEnd();
-      // An empty paragraph carries no Markdown of its own; the blank line between
-      // blocks already says everything it would have.
-      return text || null;
-    }
+    case 'paragraph':
+      return serializeTextblock(node);
 
     case 'heading': {
       // The attribute has a schema default, so it is always a number here; the
@@ -403,9 +436,12 @@ function serializeBlock(node: ProseMirrorNode, depth: number): string | null {
       // Read once: `textContent` is a getter that rebuilds the string from the
       // node's children on every access, and this used it as a loop condition.
       const code = node.textContent;
-      // Long enough to not be closed by backticks inside the code.
-      let fence = '```';
-      while (code.includes(fence)) fence += '`';
+      // 反引号围栏的 info 里不能出现反引号（CommonMark），否则整块退回成段落；
+      // 这种语言名改用波浪号围栏。
+      const fenceChar = language.includes('`') ? '~' : '`';
+      // Long enough to not be closed by the same character inside the code.
+      let fence = fenceChar.repeat(3);
+      while (code.includes(fence)) fence += fenceChar;
       return `${fence}${language}\n${code}\n${fence}`;
     }
 
@@ -437,9 +473,7 @@ function serializeBlock(node: ProseMirrorNode, depth: number): string | null {
 
     // Whatever a host added. Losing the wrapper is fine; losing its words is not.
     default:
-      return node.isTextblock
-        ? serializeInline(node) || null
-        : serializeBlocks(node, depth) || null;
+      return node.isTextblock ? serializeTextblock(node) : serializeBlocks(node, depth) || null;
   }
 }
 

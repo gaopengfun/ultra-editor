@@ -203,9 +203,12 @@ export const ImageFigure = Image.extend({
         },
         options: {
           directions,
-          // 只传配置过的维度：`height: undefined` 会覆盖库自己的默认值 8，
-          // 非等比缩放时 `Math.max(undefined, h)` 得到 NaN。
-          min: { width: minWidth, ...(minHeight != null ? { height: minHeight } : {}) },
+          // 只传配置过的维度：`width/height: undefined` 会覆盖库自己的默认值 8，
+          // 非等比缩放时 `Math.max(undefined, 尺寸)` 得到 NaN，拖拽静默失效。
+          min: {
+            ...(minWidth != null ? { width: minWidth } : {}),
+            ...(minHeight != null ? { height: minHeight } : {})
+          },
           preserveAspectRatio: alwaysPreserveAspectRatio === true
         }
       });

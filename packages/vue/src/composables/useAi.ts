@@ -36,15 +36,23 @@ const PANEL_WIDTH = 560;
 const PANEL_HEIGHT = 240;
 const MARGIN = 16;
 
+/**
+ * 模型输出里的换行可能来自 Windows 网关（CRLF）。先归一化，段落分隔与行内
+ * 换行才和 LF 走同一条路径；否则字面 `\r` 会写进文档，`\r\n\r\n` 也认不出来。
+ */
+const normalizeNewlines = (text: string) => text.replace(/\r\n?/g, '\n');
+
 /** Model output as block content: one paragraph per blank-line-separated block. */
 function blockContent(text: string) {
-  return text.split(/\n{2,}/).map((block) => ({
-    type: 'paragraph',
-    // Every caller trims first, so `split` cannot hand back an empty block here.
-    // Kept because an empty text node is invalid in ProseMirror and throws.
-    /* v8 ignore next */
-    content: block ? [{ type: 'text', text: block.replace(/\n/g, ' ') }] : []
-  }));
+  return normalizeNewlines(text)
+    .split(/\n{2,}/)
+    .map((block) => ({
+      type: 'paragraph',
+      // Every caller trims first, so `split` cannot hand back an empty block here.
+      // Kept because an empty text node is invalid in ProseMirror and throws.
+      /* v8 ignore next */
+      content: block ? [{ type: 'text', text: block.replace(/\n/g, ' ') }] : []
+    }));
 }
 
 /**
@@ -55,7 +63,7 @@ function blockContent(text: string) {
  * inline content back — line breaks become hard breaks, not new blocks.
  */
 function inlineContent(text: string) {
-  const lines = text.split(/\n+/).filter(Boolean);
+  const lines = normalizeNewlines(text).split(/\n+/).filter(Boolean);
   return lines.flatMap((line, index) =>
     index === 0
       ? [{ type: 'text', text: line }]
@@ -132,6 +140,11 @@ export function useAi(
   let renderFrame: number | null = null;
   let pendingInsertText: string | null = null;
   /**
+   * transform 模式的预览文本。和 insert 一样按帧合帧：每个 chunk 都直接赋值
+   * 会让面板对整段已生成文本重绘一次，长输出退化成 O(n²)。
+   */
+  let pendingTransformText: string | null = null;
+  /**
    * Bumped whenever a run is abandoned. `abort()` only resolves on a later
    * microtask, so a replaced run still gets its `onAbort`/`onChunk` after its
    * successor has already set `phase` to running — without a token to check, the
@@ -143,20 +156,37 @@ export function useAi(
     if (renderFrame !== null) cancelAnimationFrame(renderFrame);
     renderFrame = null;
     pendingInsertText = null;
+    pendingTransformText = null;
   }
 
   function flushPendingRender(mine: number) {
     if (renderFrame !== null) cancelAnimationFrame(renderFrame);
     renderFrame = null;
-    if (mine !== generation || pendingInsertText === null) return;
-    const text = pendingInsertText;
-    pendingInsertText = null;
-    state.text = text;
-    editor.value?.commands.aiStreamSet(text);
+    if (mine !== generation) {
+      pendingInsertText = null;
+      pendingTransformText = null;
+      return;
+    }
+    if (pendingInsertText !== null) {
+      const text = pendingInsertText;
+      pendingInsertText = null;
+      state.text = text;
+      editor.value?.commands.aiStreamSet(text);
+    }
+    if (pendingTransformText !== null) {
+      state.text = pendingTransformText;
+      pendingTransformText = null;
+    }
   }
 
   function scheduleInsertRender(text: string, mine: number) {
     pendingInsertText = text;
+    if (renderFrame !== null) return;
+    renderFrame = requestAnimationFrame(() => flushPendingRender(mine));
+  }
+
+  function scheduleTransformRender(text: string, mine: number) {
+    pendingTransformText = text;
     if (renderFrame !== null) return;
     renderFrame = requestAnimationFrame(() => flushPendingRender(mine));
   }
@@ -175,21 +205,33 @@ export function useAi(
     let to = target.to;
     let blockAfter = target.blockAfter;
     let valid = target.valid;
+    // 光标型目标没有可替换的区间。把它当成区间去映射，会在一次整篇替换后
+    // 膨胀成整篇新文档，accept 时把宿主刚写入的内容整个换掉。
+    const collapsed = from === to;
 
     for (const map of transaction.mapping.maps) {
-      if (from < to) {
-        map.forEach((oldStart, oldEnd) => {
-          if (oldEnd > oldStart && oldStart <= from && oldEnd >= to) valid = false;
-        });
+      if (collapsed) {
+        // 只映射这一个点，并保持塌缩。位置随删除一起消失时目标失效，
+        // 不再往新文档里写 AI 结果。
+        const mapped = map.mapResult(from, -1);
+        if (mapped.deleted) valid = false;
+        from = mapped.pos;
+        to = mapped.pos;
+      } else {
+        if (from < to) {
+          map.forEach((oldStart, oldEnd) => {
+            if (oldEnd > oldStart && oldStart <= from && oldEnd >= to) valid = false;
+          });
+        }
+        const nextFrom = map.map(from, -1);
+        const nextTo = map.map(to, 1);
+        from = Math.min(nextFrom, nextTo);
+        to = Math.max(nextFrom, nextTo);
       }
-      const nextFrom = map.map(from, -1);
-      const nextTo = map.map(to, 1);
-      from = Math.min(nextFrom, nextTo);
-      to = Math.max(nextFrom, nextTo);
       blockAfter = map.map(blockAfter, 1);
     }
 
-    if (target.from < target.to && from === to) valid = false;
+    if (!collapsed && from === to) valid = false;
     target = {
       ...target,
       valid,
@@ -283,13 +325,27 @@ export function useAi(
       return;
     }
 
+    // 宿主在 prompt 阶段切了只读：insert 会把未接受的模型输出直接写进文档，
+    // 只读编辑器不能接受这次生成。
+    if (state.mode === 'insert' && !isEditable()) {
+      state.phase = 'idle';
+      state.open = false;
+      state.text = '';
+      return;
+    }
+
     // Starting again while one is in flight replaces it; the old one must not be
     // left streaming into the state this run now owns.
     abandon();
     const mine = generation;
 
+    // insert 模式的 prompt 阶段没有 followEdits，文档可能已经变短；越界的
+    // `textBetween` 会抛 RangeError，让「确定」按钮静默无响应。
+    const docSize = instance.state.doc.content.size;
+    const from = target ? Math.min(target.from, docSize) : 0;
+    const to = target ? Math.min(target.to, docSize) : 0;
     const selectionText = target
-      ? instance.state.doc.textBetween(target.from, target.to, '\n\n', ' ')
+      ? instance.state.doc.textBetween(Math.min(from, to), Math.max(from, to), '\n\n', ' ')
       : '';
 
     state.phase = 'running';
@@ -321,12 +377,12 @@ export function useAi(
           /* v8 ignore next -- an abandoned run is routed to onAbort by runAITask */
           if (mine !== generation) return;
           if (insert) scheduleInsertRender(accumulated, mine);
-          else state.text = accumulated;
+          else scheduleTransformRender(accumulated, mine);
         },
         onDone: () => {
           /* v8 ignore next -- an abandoned run is routed to onAbort by runAITask */
           if (mine !== generation) return;
-          if (insert) flushPendingRender(mine);
+          flushPendingRender(mine);
           state.phase = 'done';
         },
         // The only handler an abandoned run can still reach: `abort()` settles on a
@@ -335,7 +391,7 @@ export function useAi(
         // chunks and routes the outcome here rather than to done/error.
         onAbort: () => {
           if (mine === generation) {
-            if (insert) flushPendingRender(mine);
+            flushPendingRender(mine);
             state.phase = 'done';
           }
         },
@@ -431,6 +487,9 @@ export function useAi(
       return wrote;
     }
 
+    // transform 的预览按帧合帧；接受前先把最后一帧落进 state，否则读到的是
+    // 上一帧的文本。
+    flushPendingRender(generation);
     const text = state.text.trim();
     if (!text || !target) {
       cleanup();

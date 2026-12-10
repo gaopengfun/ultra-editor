@@ -1135,6 +1135,8 @@
 /* Reduced motion ---------------------------------------------------------- */
 
 @media (prefers-reduced-motion: reduce) {
+  /* 外框自身也声明了过渡，`*` 选择器选不到它。 */
+  .ultra-editor,
   .ultra-editor *,
   .ue-menu,
   .ue-dialog,

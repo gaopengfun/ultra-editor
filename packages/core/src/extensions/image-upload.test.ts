@@ -48,9 +48,11 @@ const fileItem = (file: File | null): FakeItem => ({ kind: 'file', getAsFile: ()
  * event to the same prop prosemirror-view would call, through the same lookup.
  * `getData` is here because the paste travels through every other handler too.
  */
-function clipboardEvent(items?: FakeItem[]): ClipboardEvent {
+function clipboardEvent(items?: FakeItem[], html = ''): ClipboardEvent {
   return {
-    clipboardData: items ? { items, getData: () => '' } : undefined,
+    clipboardData: items
+      ? { items, getData: (type: string) => (type === 'text/html' ? html : '') }
+      : undefined,
     preventDefault: vi.fn()
   } as unknown as ClipboardEvent;
 }
@@ -298,6 +300,37 @@ describe('ImageUpload commands', () => {
     expect(html).toContain('alt="b.png"');
   });
 
+  it('只提交承载 meta 的那条事务，未 run 的链仍被丢弃', async () => {
+    const editor = makeEditor({ upload: { upload } });
+
+    // 两条链先后构建（命令都立即执行），只 run 第二条：第一条的批次不能
+    // 沾第二条事务的光被消费。
+    editor.chain().uploadImages([imageFile('never.png')]);
+    editor
+      .chain()
+      .uploadImages([imageFile('live.png')])
+      .run();
+    await flush();
+
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(editor.getHTML()).toContain('alt="live.png"');
+    expect(editor.getHTML()).not.toContain('alt="never.png"');
+  });
+
+  it('构建但从未 run 的链不会在后续事务里偷偷上传', async () => {
+    const editor = makeEditor({ upload: { upload } });
+
+    // 命令在链方法调用时就执行了；整条链没有 dispatch，批次必须作废。
+    editor.chain().uploadImages([imageFile()]);
+    await flush();
+    expect(upload).not.toHaveBeenCalled();
+
+    editor.commands.insertContent('X');
+    await flush();
+    expect(upload).not.toHaveBeenCalled();
+    expect(editor.getHTML()).not.toContain('<img');
+  });
+
   it('uploads at the selection the chain ends with', async () => {
     const editor = makeEditor({ upload: { upload } }, '<p>第一段</p><p>第二段</p>');
 
@@ -377,6 +410,20 @@ describe('ImageUpload paste', () => {
     expect(upload).toHaveBeenCalledTimes(1);
     expect(upload.mock.calls[0][1]).toBe('shot.png');
     expect(editor.getHTML()).toContain('src="https://cdn.test/a.png"');
+  });
+
+  it('leaves a clipboard that also carries HTML to the default paste', async () => {
+    const editor = makeEditor({ upload: { upload } });
+    const before = editor.getHTML();
+    // 从 Word / 网页复制「段落 + 图片」：只取图片会把文字静默丢掉。
+    const event = clipboardEvent([fileItem(imageFile('shot.png'))], '<p>附带文字</p>');
+
+    expect(paste(editor.view, event)).toBe(false);
+    await flush();
+
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+    expect(editor.getHTML()).toBe(before);
   });
 
   it('leaves a nameless clipboard image without an alt', async () => {

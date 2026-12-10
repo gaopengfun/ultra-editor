@@ -652,11 +652,14 @@ async function setLink() {
   });
 
   if (value === null) return;
+  // 对话框开着时宿主可能已切只读；ProseMirror 只拦用户输入，不拦命令。
+  const current = editor.value;
+  if (!current?.isEditable) return;
   if (!value) {
-    instance.chain().focus().extendMarkRange('link').unsetLink().run();
+    current.chain().focus().extendMarkRange('link').unsetLink().run();
     return;
   }
-  instance.chain().focus().extendMarkRange('link').setLink({ href: value }).run();
+  current.chain().focus().extendMarkRange('link').setLink({ href: value }).run();
 }
 
 /* Image ---------------------------------------------------------------------- */

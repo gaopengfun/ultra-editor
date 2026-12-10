@@ -403,6 +403,18 @@ describe('code block language picker', () => {
     expect(trigger().disabled).toBe(false);
   });
 
+  it('still refuses a pick when setEditable skips the update event', () => {
+    // 宿主用 `setEditable(false, false)` 切只读时不会派发 update，选择器来不及
+    // 被禁用；写入入口自己必须按只读语义拒绝。
+    editor.setEditable(false, false);
+    expect(trigger().disabled).toBe(false);
+    trigger().click();
+    option('Rust').click();
+
+    expect(editor.getHTML()).toContain('language-css');
+    expect(editor.getHTML()).not.toContain('language-rust');
+  });
+
   it('ignores a pick once the block is gone', () => {
     trigger().click();
     const rust = option('Rust');
