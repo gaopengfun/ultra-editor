@@ -20,7 +20,7 @@ interface RowResizeMeta {
   previewHeight?: number | null;
 }
 
-const rowResizeKey = new PluginKey<RowResizeState>('ueTableRowResizing');
+const rowResizeKey = /*#__PURE__*/ new PluginKey<RowResizeState>('ueTableRowResizing');
 
 type Drag = {
   row: HTMLTableRowElement;
@@ -287,7 +287,7 @@ function rowResizingPlugin() {
 }
 
 /** Table rows with a draggable bottom edge; the height persists as an inline style. */
-export const ResizableTableRow = TableRow.extend({
+export const ResizableTableRow = /*#__PURE__*/ TableRow.extend({
   addAttributes() {
     return {
       ...this.parent?.(),

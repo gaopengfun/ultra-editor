@@ -49,7 +49,7 @@ interface GhostPluginState {
   dismissed: boolean;
 }
 
-const ghostKey = new PluginKey<GhostPluginState>('ueGhostText');
+const ghostKey = /*#__PURE__*/ new PluginKey<GhostPluginState>('ueGhostText');
 
 export function ghostSuggestion(state: EditorState): GhostState | null {
   return ghostKey.getState(state)?.suggestion ?? null;
@@ -99,7 +99,7 @@ function shouldSuggest(state: EditorState, minChars: number): boolean {
  * The suggestion is a decoration, never document content, so an ignored
  * suggestion cannot end up in the saved HTML.
  */
-export const GhostText = Extension.create<GhostTextOptions>({
+export const GhostText = /*#__PURE__*/ Extension.create<GhostTextOptions>({
   name: 'ghostText',
 
   addOptions() {

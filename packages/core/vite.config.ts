@@ -21,6 +21,9 @@ export default defineConfig({
       entry: {
         index: fileURLToPath(new URL('./src/index.ts', import.meta.url)),
         lean: fileURLToPath(new URL('./src/lean.ts', import.meta.url)),
+        // 纯工具入口：不引 Tiptap，宿主只取浏览器判断/URL 白名单时用。
+        // 键带目录，产物才会落在 `dist/utils/index.js`，与 `exports` 对齐。
+        'utils/index': fileURLToPath(new URL('./src/utils/index.ts', import.meta.url)),
         'providers/openai': fileURLToPath(new URL('./src/providers/openai.ts', import.meta.url)),
         'providers/anthropic': fileURLToPath(
           new URL('./src/providers/anthropic.ts', import.meta.url)

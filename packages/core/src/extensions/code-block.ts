@@ -100,7 +100,7 @@ const LANGUAGE_LABELS: Record<string, string> = {
 };
 
 /** Variants of a language that only add noise to a picker. */
-const HIDDEN_LANGUAGES = new Set(['plaintext', 'php-template', 'python-repl']);
+const HIDDEN_LANGUAGES = /*#__PURE__*/ new Set(['plaintext', 'php-template', 'python-repl']);
 
 /**
  * Aliases highlight.js resolves but never lists.
@@ -129,9 +129,9 @@ const CODE_BLOCK_NAME = 'codeBlock';
  */
 type LanguagePackStatus = 'idle' | 'loading' | 'ready' | 'failed';
 
-const packStates = new WeakMap<object, LanguagePackStatus>();
+const packStates = /*#__PURE__*/ new WeakMap<object, LanguagePackStatus>();
 /** 菜单开着时状态变化要就地重画，而不是等作者关掉再打开。 */
-const packListeners = new WeakMap<object, Set<() => void>>();
+const packListeners = /*#__PURE__*/ new WeakMap<object, Set<() => void>>();
 
 const statusOf = (lowlight: LowlightRegistry): LanguagePackStatus =>
   packStates.get(sourceOf(lowlight)) ?? 'idle';
@@ -207,7 +207,7 @@ export async function loadCommonLanguages(lowlight: LowlightRegistry): Promise<v
  * style with content.css. The language is not editor-only state — it rides on
  * CodeBlock's existing `language` attribute and survives the round trip.
  */
-export const UltraCodeBlock = CodeBlockLowlight.extend<UltraCodeBlockOptions>({
+export const UltraCodeBlock = /*#__PURE__*/ CodeBlockLowlight.extend<UltraCodeBlockOptions>({
   addOptions() {
     // `parent` is optional on the type but always present on an extended node —
     // without the cast every inherited option would widen to optional.

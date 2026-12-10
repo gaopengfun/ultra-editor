@@ -31,24 +31,54 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     },
     "./lean": {
-      "types": "./dist/lean.d.ts",
-      "import": "./dist/lean.js",
-      "require": "./dist/lean.cjs"
+      "import": {
+        "types": "./dist/lean.d.ts",
+        "default": "./dist/lean.js"
+      },
+      "require": {
+        "types": "./dist/lean.d.cts",
+        "default": "./dist/lean.cjs"
+      }
+    },
+    "./utils": {
+      "import": {
+        "types": "./dist/utils/index.d.ts",
+        "default": "./dist/utils/index.js"
+      },
+      "require": {
+        "types": "./dist/utils/index.d.cts",
+        "default": "./dist/utils/index.cjs"
+      }
     },
     "./providers/openai": {
-      "types": "./dist/providers/openai.d.ts",
-      "import": "./dist/providers/openai.js",
-      "require": "./dist/providers/openai.cjs"
+      "import": {
+        "types": "./dist/providers/openai.d.ts",
+        "default": "./dist/providers/openai.js"
+      },
+      "require": {
+        "types": "./dist/providers/openai.d.cts",
+        "default": "./dist/providers/openai.cjs"
+      }
     },
     "./providers/anthropic": {
-      "types": "./dist/providers/anthropic.d.ts",
-      "import": "./dist/providers/anthropic.js",
-      "require": "./dist/providers/anthropic.cjs"
+      "import": {
+        "types": "./dist/providers/anthropic.d.ts",
+        "default": "./dist/providers/anthropic.js"
+      },
+      "require": {
+        "types": "./dist/providers/anthropic.d.cts",
+        "default": "./dist/providers/anthropic.cjs"
+      }
     },
     "./styles.css": "./styles/index.css",
     "./content.css": "./styles/content.css",
@@ -62,7 +92,7 @@
   "scripts": {
     "build": "vite build && pnpm build:types",
     "watch": "node ../../scripts/watch.mjs tsc",
-    "build:types": "tsc -p tsconfig.build.json",
+    "build:types": "tsc -p tsconfig.build.json && node ../../scripts/fix-declarations.mjs dist",
     "type-check": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

@@ -24,7 +24,7 @@ export interface SlashItem {
   run: (context: SlashContext) => void;
 }
 
-export const slashCommandKey = new PluginKey('ueSlashCommand');
+export const slashCommandKey = /*#__PURE__*/ new PluginKey('ueSlashCommand');
 
 /**
  * 让 Suggestion 插件真正退出，用于外部点击/滚动关掉面板的场景。
@@ -184,7 +184,7 @@ export interface SlashCommandOptions {
  * lets a Vue adapter render a Vue menu and a future React adapter render a
  * React one over the exact same command set.
  */
-export const SlashCommand = Extension.create<SlashCommandOptions>({
+export const SlashCommand = /*#__PURE__*/ Extension.create<SlashCommandOptions>({
   name: 'slashCommand',
 
   addOptions() {

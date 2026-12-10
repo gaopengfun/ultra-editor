@@ -129,7 +129,7 @@ const UNPAINTABLE = /^(?:transparent|inherit|initial|unset|revert|revert-layer|c
 const NAMED_COLOR = /^[a-z]+$/i;
 
 /** 命名色是有限集合，缓存成功后每个单元格就不用再建探测元素。 */
-const namedColorCache = new Map<string, [number, number, number]>();
+const namedColorCache = /*#__PURE__*/ new Map<string, [number, number, number]>();
 
 /**
  * 命名色（`black`、`navy`……）没有可解析的通道，借浏览器解析成 rgb()。

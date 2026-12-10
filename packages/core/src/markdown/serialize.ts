@@ -30,7 +30,7 @@ const INLINE_ESCAPE = /([\\`*_[\]~])/g;
  * 会把它解码成对应字符（`&amp;` → `&`），一进一出就丢字符。普通 `&` 不匹配，
  * 不制造无谓的转义噪声。代码段不走 `escapeInline`，link destination 也不走它。
  */
-const ENTITY_REFERENCE = new RegExp(ENTITY_PATTERN, 'g');
+const ENTITY_REFERENCE = /*#__PURE__*/ new RegExp(ENTITY_PATTERN, 'g');
 
 /**
  * Markdown that only bites at the start of a line.
@@ -148,7 +148,7 @@ function applyMark(mark: Mark, text: string): string {
  * link 不在其列：`[ b](url)` 本来就是合法写法，空格属于链接文本；移出去只会
  * 让可点击范围缩小。
  */
-const SPACE_SENSITIVE_MARKS = new Set(['bold', 'italic', 'strike']);
+const SPACE_SENSITIVE_MARKS = /*#__PURE__*/ new Set(['bold', 'italic', 'strike']);
 
 /** 用标记包住文本，但把定界符边缘的空白留在外面（仅限必须如此的标记）。 */
 function wrapKeepingSpaceOutside(mark: Mark, text: string): string {

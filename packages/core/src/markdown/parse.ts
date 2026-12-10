@@ -25,7 +25,7 @@ const escapeHTML = (text: string): string =>
  * a crafted document cannot forge a placeholder and smuggle HTML past the escape.
  */
 const MARK = '\uE000';
-const PLACEHOLDER = new RegExp(`${MARK}(\\d+)${MARK}`, 'g');
+const PLACEHOLDER = /*#__PURE__*/ new RegExp(`${MARK}(\\d+)${MARK}`, 'g');
 
 class Frozen {
   private readonly parts: string[] = [];
@@ -97,7 +97,7 @@ const NAMED_ENTITIES: Readonly<Record<string, string>> = {
  * 和解析器完全一致，否则源码模式一进一出就会丢字符。
  */
 export const ENTITY_PATTERN = String.raw`&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([A-Za-z][A-Za-z0-9]{1,31}));`;
-const ENTITY = new RegExp(ENTITY_PATTERN, 'g');
+const ENTITY = /*#__PURE__*/ new RegExp(ENTITY_PATTERN, 'g');
 
 /**
  * 解码正文里的实体引用，解出的字符各自冻结成占位符。
@@ -219,7 +219,7 @@ const TAIL = String.raw`${TITLE}\s*\)`;
 
 // 标签本身由 `replaceNodes` 按方括号深度配对取出，这里只负责 `](` 之后的部分；
 // sticky 锚定在闭合 `]` 的下一个字符上，和旧正则的 `\]\(` 等价。
-const PARTS = new RegExp(String.raw`\(\s*(<[^>]*>|${DEST})${TAIL}`, 'y');
+const PARTS = /*#__PURE__*/ new RegExp(String.raw`\(\s*(<[^>]*>|${DEST})${TAIL}`, 'y');
 
 /** `<...>` is the escape hatch for a URL containing spaces or parentheses. */
 const bareUrl = (url: string) =>

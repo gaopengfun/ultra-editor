@@ -6,7 +6,9 @@
     "noEmit": false,
     "emitDeclarationOnly": true,
     "declaration": true,
-    "declarationMap": true
+    // 声明映射会指向没有随包发布的 src，IDE 跳转必然落空；JS 的 sourcemap
+    // 自带 sourcesContent，调试不受影响。
+    "declarationMap": false
   },
   "include": ["src/**/*.ts", "src/**/*.vue"],
   "exclude": ["src/**/*.test.ts"]
