@@ -119,6 +119,8 @@ export const GhostText = Extension.create<GhostTextOptions>({
       Tab: ({ editor }) => {
         const suggestion = ghostSuggestion(editor.state);
         if (!suggestion) return false;
+        // 宿主可能在生成期间把补全关掉；关闭后不能再接受在途建议。
+        if (!resolveToggle(this.options.enabled)) return false;
         editor
           .chain()
           .focus()
@@ -239,6 +241,16 @@ export const GhostText = Extension.create<GhostTextOptions>({
                 signal
               )) {
                 if (signal.aborted) return;
+                // 运行中宿主关掉补全（getter 翻转不产生编辑器事件）：立即收尾，
+                // 已经显示的建议也要清掉，否则 Tab 还能把它写进正文。
+                if (
+                  !resolveToggle(options.enabled) ||
+                  resolveProvider(options.provider) !== provider
+                ) {
+                  cancel();
+                  clearSuggestion(editorView);
+                  return;
+                }
                 text += chunk;
 
                 // The document may have moved on while the model was thinking.

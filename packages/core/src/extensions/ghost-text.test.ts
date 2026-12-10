@@ -607,6 +607,28 @@ describe('GhostText runtime getters', () => {
 
     expect(stream).not.toHaveBeenCalled();
   });
+
+  it('drops an in-flight suggestion when autocomplete is switched off mid-stream', async () => {
+    const { provider } = fake(['续写', '内容']);
+    let on = true;
+    editor = makeEditor(provider, { enabled: () => on });
+
+    editor.commands.setTextSelection(endOf(editor));
+    // 第一个 chunk 已经把建议画到屏幕上。
+    await vi.advanceTimersByTimeAsync(DELAY + GAP);
+    expect(ghostEl(editor)).not.toBeNull();
+
+    // 宿主直接翻转 getter，没有任何编辑器事件。在下一个 chunk 到达前按 Tab：
+    // 复检必须拒绝，不能把在途建议写进正文。
+    on = false;
+    press(editor, 'Tab');
+    expect(editor.getHTML()).toBe(CONTENT);
+
+    // 下一个 chunk 到达时收尾，屏幕上的建议也要清掉。
+    await vi.advanceTimersByTimeAsync(GAP);
+    expect(ghostSuggestion(editor.state)).toBeNull();
+    expect(ghostEl(editor)).toBeNull();
+  });
 });
 
 describe('GhostText failures', () => {

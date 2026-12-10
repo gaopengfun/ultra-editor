@@ -91,9 +91,18 @@ function textToNodes(text: string, schema: EditorState['schema']): ProseMirrorNo
   });
 }
 
-/** Writes bypass history: the whole generation lands as one step on accept. */
+/**
+ * Writes bypass history: the whole generation lands as one step on accept.
+ *
+ * `skipTrailingNode` 是给 StarterKit 的 trailing-node 插件的：文档以空代码块 /
+ * 标题结尾时，它会因为一次文档变化补一个段落。流式渲染与丢弃都不是作者的
+ * 编辑，补出来的段落会让「丢弃后不留痕迹」变成一句空话。
+ */
 const silent = (tr: Transaction) =>
-  tr.setMeta('addToHistory', false).setMeta(AI_STREAM_TRANSACTION_META, true);
+  tr
+    .setMeta('addToHistory', false)
+    .setMeta(AI_STREAM_TRANSACTION_META, true)
+    .setMeta('skipTrailingNode', true);
 
 /**
  * What the streaming region should contain to be back where it started: nothing,
@@ -194,10 +203,13 @@ export const AIStream = Extension.create({
           const range = aiStreamRange(state);
           if (!range) return false;
           if (dispatch) {
+            // 网关可能把换行改写成 CRLF。增量判定、`\n\n` 边界与写入文档必须
+            // 看同一份归一化文本，否则跨 chunk 的段落分隔会被当成行内文本。
+            const normalized = text.replace(/\r\n?/g, '\n');
             const previous = range.renderedText;
             // 流式文本是追加的；只有尾块会变，前面的段落已经定型。
-            const appendOnly = previous !== undefined && text.startsWith(previous);
-            const delta = previous === undefined ? text : text.slice(previous.length);
+            const appendOnly = previous !== undefined && normalized.startsWith(previous);
+            const delta = previous === undefined ? normalized : normalized.slice(previous.length);
             // 区间里的节点只由 `textToNodes` 写出来（都是段落）；空区间没有尾块。
             const hasRegion = range.from < range.to;
             const boundary = previous?.lastIndexOf('\n\n') ?? -1;
@@ -213,7 +225,7 @@ export const AIStream = Extension.create({
               if (inline.size) silent(tr).insert(range.to - 1, inline);
             } else if (appendOnly && hasRegion && boundary >= 0) {
               // 当前段落已经定型；只重画它和新增的块，前面的段落不动。
-              const tail = text.slice(boundary + 2);
+              const tail = normalized.slice(boundary + 2);
               const lastSize = state.doc.resolve(range.to).nodeBefore!.nodeSize;
               // 走到这里 delta 必非空（要么跨段、要么含空行），tail 不可能为空。
               silent(tr).replaceWith(
@@ -226,7 +238,7 @@ export const AIStream = Extension.create({
               silent(tr).replaceWith(
                 range.from,
                 range.to,
-                text ? textToNodes(text, state.schema) : []
+                normalized ? textToNodes(normalized, state.schema) : []
               );
             }
 
@@ -239,7 +251,8 @@ export const AIStream = Extension.create({
                 to: tr.mapping.map(range.to, 1),
                 consumedEmptyBlock: range.consumedEmptyBlock,
                 originalBlock: range.originalBlock,
-                renderedText: text
+                // 存归一化后的文本，下一次增量比较才与写入文档的内容一致。
+                renderedText: normalized
               }
             } satisfies StreamMeta);
           }

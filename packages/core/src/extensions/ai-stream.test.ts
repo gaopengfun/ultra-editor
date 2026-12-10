@@ -66,6 +66,35 @@ describe('AIStream', () => {
     expect(html).not.toContain('\r');
   });
 
+  it('CRLF 分段在增量 chunk 中仍然分成两段', () => {
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    editor.commands.aiStreamStart();
+    editor.commands.aiStreamSet('第一段');
+    // 段落分隔由后一个 chunk 带来：增量路径必须按归一化后的 `\n\n` 判定，
+    // 否则 CRLF 会被当成行内文本，两段被并成一段。
+    editor.commands.aiStreamSet('第一段\r\n\r\n第二段');
+    editor.commands.aiStreamSet('第一段\r\n\r\n第二段继续');
+    editor.commands.aiStreamAccept();
+
+    const html = editor.getHTML();
+    expect(html).toContain('<p>第一段</p>');
+    expect(html).toContain('<p>第二段继续</p>');
+    expect(html).not.toContain('\r');
+  });
+
+  it('CRLF 的空行分处两个 chunk 时同样分段', () => {
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    editor.commands.aiStreamStart();
+    editor.commands.aiStreamSet('第一段\r\n');
+    editor.commands.aiStreamSet('第一段\r\n\r\n第二段');
+    editor.commands.aiStreamAccept();
+
+    const html = editor.getHTML();
+    expect(html).toContain('<p>第一段</p>');
+    expect(html).toContain('<p>第二段</p>');
+    expect(html).not.toContain('\r');
+  });
+
   it('keeps a single newline as a line break inside one paragraph', () => {
     editor.commands.setTextSelection(editor.state.doc.content.size - 1);
     editor.commands.aiStreamStart();
@@ -400,6 +429,22 @@ describe('AIStream', () => {
       blank.commands.undo();
       expect(blank.getHTML()).toBe(before);
     });
+  });
+
+  it('leaves no trailing paragraph behind after discarding in a trailing empty block', () => {
+    // 文档以空代码块结尾时，TrailingNode 会在任何文档变化后补一个段落；
+    // 流式渲染与丢弃都不是作者编辑，补出来的段落会破坏「丢弃不留痕迹」。
+    const trailing = makeEditor('<p>正文</p><pre><code></code></pre>');
+    trailing.commands.setTextSelection(trailing.state.doc.content.size - 1);
+    // 选区事务本身也会触发 TrailingNode 补段落；基线要在它之后再取。
+    const before = trailing.getHTML();
+
+    trailing.commands.aiStreamStart();
+    trailing.commands.aiStreamSet('AI 代码');
+    trailing.commands.aiStreamDiscard();
+
+    expect(trailing.getHTML()).toBe(before);
+    trailing.destroy();
   });
 });
 
