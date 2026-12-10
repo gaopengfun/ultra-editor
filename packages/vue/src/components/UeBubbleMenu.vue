@@ -36,8 +36,22 @@ const menuAbove = ref(false);
 const menuMaxHeight = ref<number | null>(null);
 const root = ref<HTMLElement>();
 const taskMenu = ref<HTMLElement>();
+const menuId = (seq += 1);
 /** 子菜单的叠放 id：Esc 先关子菜单，再轮到下面的 AI 结果面板。 */
-const OVERLAY_ID = `ue-bubble-menu-${(seq += 1)}`;
+const OVERLAY_ID = `ue-bubble-menu-${menuId}`;
+const TASK_MENU_ID = `ue-bubble-tasks-${menuId}`;
+/** 工具栏的漫游焦点：整个气泡只占一个 Tab 停靠点。 */
+const focusIndex = ref(0);
+/**
+ * 主动把焦点移进气泡的这一刻，编辑器 blur 会同步触发一次事务；此时
+ * `document.activeElement` 还在切换途中（body），不能让 update() 提前收起气泡。
+ */
+let keepVisible = false;
+/**
+ * Esc 收起气泡后，同一个选区不应立刻把它叫回来；等选区真正变化再恢复。
+ * 记下被 dismiss 的区间，`update()` 每次事务比对。
+ */
+let dismissedRange: { from: number; to: number } | null = null;
 
 const TASK_LABEL: Record<string, MessageKey> = {
   improve: 'ai.improve',
@@ -121,9 +135,21 @@ function update() {
     return;
   }
 
+  if (dismissedRange) {
+    if (dismissedRange.from === from && dismissedRange.to === to) {
+      menuOpen.value = false;
+      visible.value = false;
+      return;
+    }
+    dismissedRange = null;
+  }
+
   if (!editor.isEditable || !view.hasFocus()) {
-    // Keep the bubble alive while its own menu has focus.
-    if (!menuOpen.value) visible.value = false;
+    // 焦点进入气泡本身（菜单或工具栏的键盘路径）时不能收起它；离开气泡由
+    // `onFocusOut` 负责。
+    if (!menuOpen.value && !keepVisible && !root.value?.contains(document.activeElement)) {
+      visible.value = false;
+    }
     return;
   }
 
@@ -158,12 +184,97 @@ function update() {
  * selection in the lower half of a phone-sized window puts half of them out of
  * reach for good.
  */
-// 焦点通常还在编辑器里（菜单按钮用了 mousedown.prevent），所以 Esc 从 window
-// 上收，而不是等它冒泡到气泡根节点。
-const onKey = (event: KeyboardEvent) => {
-  if (event.key !== 'Escape') return;
-  event.preventDefault();
-  menuOpen.value = false;
+const toolbarButtons = () =>
+  Array.from(root.value!.querySelectorAll<HTMLButtonElement>('[data-ue-bubble-button]'));
+
+const menuItems = () =>
+  Array.from(taskMenu.value!.querySelectorAll<HTMLButtonElement>('[data-ue-bubble-task]'));
+
+/** 焦点移到工具栏的第 `index` 个按钮，越界自动回绕。 */
+function focusToolbar(index: number) {
+  const buttons = toolbarButtons();
+  /* v8 ignore next -- 气泡可见时至少渲染三个格式按钮 */
+  if (!buttons.length) return;
+  const next = ((index % buttons.length) + buttons.length) % buttons.length;
+  focusIndex.value = next;
+  keepVisible = true;
+  buttons[next].focus();
+  keepVisible = false;
+}
+
+/**
+ * 方向键在工具栏里漫游。
+ *
+ * 焦点停在子菜单里时交给子菜单自己处理（它的 keydown 先跑，冒泡到这里要放行）。
+ */
+function onToolbarKeydown(event: KeyboardEvent) {
+  if (taskMenu.value?.contains(event.target as Node)) return;
+  const buttons = toolbarButtons();
+  /* v8 ignore next -- 同上：工具栏至少有三个按钮 */
+  if (!buttons.length) return;
+  const current = Math.max(0, buttons.indexOf(document.activeElement as HTMLButtonElement));
+  if (event.key === 'ArrowRight') {
+    event.preventDefault();
+    focusToolbar(current + 1);
+  } else if (event.key === 'ArrowLeft') {
+    event.preventDefault();
+    focusToolbar(current - 1);
+  } else if (event.key === 'Home') {
+    event.preventDefault();
+    focusToolbar(0);
+  } else if (event.key === 'End') {
+    event.preventDefault();
+    focusToolbar(buttons.length - 1);
+  }
+}
+
+/** 子菜单内部的方向键导航。 */
+function onMenuKeydown(event: KeyboardEvent) {
+  const items = menuItems();
+  /* v8 ignore next -- 菜单只在有任务项时渲染 */
+  if (!items.length) return;
+  const current = Math.max(0, items.indexOf(document.activeElement as HTMLButtonElement));
+  const move = (index: number) => {
+    event.preventDefault();
+    items[((index % items.length) + items.length) % items.length].focus();
+  };
+  if (event.key === 'ArrowDown') move(current + 1);
+  else if (event.key === 'ArrowUp') move(current - 1);
+  else if (event.key === 'Home') move(0);
+  else if (event.key === 'End') move(items.length - 1);
+}
+
+/**
+ * 气泡可见期间的窗口级键盘处理。
+ *
+ * - `Alt+F10`（CKEditor / Gutenberg 的约定）把焦点送进工具栏，`Tab` 不负责进入：
+ *   编辑器内容本身是一个 Tab 停靠点，Tab 逐项穿越浮层既跳脱又和列表缩进冲突。
+ * - `Esc` 先关子菜单，再收起气泡并把焦点还给编辑器。
+ */
+const onWindowKey = (event: KeyboardEvent) => {
+  /* v8 ignore next -- 监听只在气泡可见时绑定 */
+  if (!visible.value) return;
+  if (event.key === 'Escape') {
+    if (menuOpen.value) {
+      event.preventDefault();
+      menuOpen.value = false;
+      return;
+    }
+    if (root.value?.contains(document.activeElement)) {
+      event.preventDefault();
+      const { from, to } = props.editor.state.selection;
+      dismissedRange = { from, to };
+      dismiss();
+      // 直接聚焦 DOM：Tiptap 的 focus 命令会推迟到下一帧，Escape 收起后焦点
+      // 会短暂掉回 body；`view.focus()` 在无布局环境（jsdom）里又会被跳过。
+      props.editor.view.dom.focus();
+    }
+    return;
+  }
+  if (event.altKey && event.key === 'F10') {
+    event.preventDefault();
+    focusToolbar(focusIndex.value);
+  }
 };
 
 watch(menuOpen, (open) => {
@@ -171,12 +282,16 @@ watch(menuOpen, (open) => {
     pop(OVERLAY_ID);
     menuAbove.value = false;
     menuMaxHeight.value = null;
-    window.removeEventListener('keydown', onKey);
+    // 子菜单项随渲染一起消失；把焦点交还触发器，别让它掉回 body。
+    if (taskMenu.value?.contains(document.activeElement)) {
+      root.value?.querySelector<HTMLButtonElement>('.ue-bubble__btn--ai')?.focus();
+    }
     return;
   }
   push(OVERLAY_ID);
-  window.addEventListener('keydown', onKey);
   void nextTick(() => {
+    // 打开即把焦点送进第一项：键盘用户按 Enter 打开后可以直接用方向键选。
+    menuItems()[0]?.focus();
     // Opening the list is what schedules this, and `update()` keeps the bubble
     // mounted for as long as the list is open — so the element is always here by
     // the time the tick runs. Unmounting cancels the watcher job outright rather
@@ -254,13 +369,17 @@ const onViewportChange = () => update();
 
 watch(visible, (value) => {
   if (value) {
+    focusIndex.value = 0;
     window.addEventListener('mousedown', onOutside, true);
     window.addEventListener('scroll', onViewportChange, true);
     window.addEventListener('resize', onViewportChange);
+    // capture：焦点还在编辑器里时也要先看到 Alt+F10 / Esc。
+    window.addEventListener('keydown', onWindowKey, true);
   } else {
     window.removeEventListener('mousedown', onOutside, true);
     window.removeEventListener('scroll', onViewportChange, true);
     window.removeEventListener('resize', onViewportChange);
+    window.removeEventListener('keydown', onWindowKey, true);
   }
 });
 
@@ -281,7 +400,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('mousedown', onOutside, true);
   window.removeEventListener('scroll', onViewportChange, true);
   window.removeEventListener('resize', onViewportChange);
-  window.removeEventListener('keydown', onKey);
+  window.removeEventListener('keydown', onWindowKey, true);
 });
 </script>
 
@@ -291,14 +410,20 @@ onBeforeUnmount(() => {
       v-if="visible && !offscreen"
       ref="root"
       class="ue-bubble"
+      role="toolbar"
+      :aria-label="t('toolbar.selection')"
       :style="{ left: rect.left + 'px', top: rect.top + 'px' }"
       @focusout="onFocusOut"
+      @keydown="onToolbarKeydown"
     >
       <button
         type="button"
         class="ue-bubble__btn"
+        data-ue-bubble-button
+        :tabindex="focusIndex === 0 ? 0 : -1"
         :class="{ 'is-active': editor.isActive('bold') }"
         :title="t('toolbar.bold')"
+        @focus="focusIndex = 0"
         @mousedown.prevent
         @click="editor.chain().focus().toggleBold().run()"
       >
@@ -307,8 +432,11 @@ onBeforeUnmount(() => {
       <button
         type="button"
         class="ue-bubble__btn"
+        data-ue-bubble-button
+        :tabindex="focusIndex === 1 ? 0 : -1"
         :class="{ 'is-active': editor.isActive('italic') }"
         :title="t('toolbar.italic')"
+        @focus="focusIndex = 1"
         @mousedown.prevent
         @click="editor.chain().focus().toggleItalic().run()"
       >
@@ -317,8 +445,11 @@ onBeforeUnmount(() => {
       <button
         type="button"
         class="ue-bubble__btn"
+        data-ue-bubble-button
+        :tabindex="focusIndex === 2 ? 0 : -1"
         :class="{ 'is-active': editor.isActive('code') }"
         :title="t('toolbar.code')"
+        @focus="focusIndex = 2"
         @mousedown.prevent
         @click="editor.chain().focus().toggleCode().run()"
       >
@@ -330,10 +461,14 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="ue-bubble__btn ue-bubble__btn--ai"
+          data-ue-bubble-button
+          :tabindex="focusIndex === 3 ? 0 : -1"
           :title="t('toolbar.ai')"
           :aria-label="t('toolbar.ai')"
           aria-haspopup="menu"
+          :aria-controls="TASK_MENU_ID"
           :aria-expanded="menuOpen"
+          @focus="focusIndex = 3"
           @mousedown.prevent
           @click="menuOpen = !menuOpen"
         >
@@ -342,12 +477,21 @@ onBeforeUnmount(() => {
         </button>
       </template>
 
-      <div v-if="menuOpen" ref="taskMenu" class="ue-menu" role="menu" :style="menuStyle">
+      <div
+        v-if="menuOpen"
+        :id="TASK_MENU_ID"
+        ref="taskMenu"
+        class="ue-menu"
+        role="menu"
+        :style="menuStyle"
+        @keydown="onMenuKeydown"
+      >
         <button
           v-for="task in aiTasks"
           :key="task"
           type="button"
           class="ue-menu__item"
+          data-ue-bubble-task
           role="menuitem"
           @mousedown.prevent
           @click="pick(task)"
