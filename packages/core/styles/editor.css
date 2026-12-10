@@ -365,7 +365,7 @@
   font-size: 13px;
   color: var(--ue-text);
   background: var(--ue-surface-container-high);
-  border: 1px solid var(--ue-border);
+  border: 1px solid var(--ue-border-strong);
   border-radius: var(--ue-radius-sm);
   cursor: pointer;
   transition:
@@ -480,7 +480,7 @@
   font-size: 13px;
   color: var(--ue-text);
   background: var(--ue-surface);
-  border: 1px solid var(--ue-border);
+  border: 1px solid var(--ue-border-strong);
   border-radius: var(--ue-radius-sm);
   outline: none;
 }

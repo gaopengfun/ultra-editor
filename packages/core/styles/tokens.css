@@ -36,6 +36,9 @@
   --ue-text-placeholder: #767180;
 
   --ue-border: #e2e2ea;
+  /* 输入框/按钮的边界要能被识别（WCAG 1.4.11 要求 3:1），装饰性分隔线仍用
+     --ue-border。 */
+  --ue-border-strong: #949494;
   --ue-danger: #d3302f;
   --ue-danger-rgb: 211 48 47;
 
@@ -87,6 +90,7 @@
     --ue-text-placeholder: #8a8595;
 
     --ue-border: #322f39;
+    --ue-border-strong: #6f6b78;
     --ue-danger: #ff8a80;
     --ue-danger-rgb: 255 138 128;
 
@@ -119,6 +123,7 @@
   --ue-text-placeholder: #8a8595;
 
   --ue-border: #322f39;
+  --ue-border-strong: #6f6b78;
   --ue-danger: #ff8a80;
   --ue-danger-rgb: 255 138 128;
 
