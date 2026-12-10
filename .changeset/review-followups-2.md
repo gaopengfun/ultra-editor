@@ -1,5 +1,6 @@
 ---
 '@ultra-editor/core': patch
+'@ultra-editor/vue': patch
 ---
 
 - Markdown：下划线强调改为 run 级配对，词内与未配对的下划线保持字面，不再拼出
@@ -9,3 +10,8 @@
 - 表格行：拖拽期间被拖行被删除时放弃提交，不再把行高写到顶替上来的下一行。
 - 浏览器工具：`loadImage` / `dataUrlUpload` 在服务端返回明确错误，而不是
   `ReferenceError`。
+- 源码模式：输入法组字期间不再把拼音中间态写进文档或 emit 给宿主。
+- 两向绑定：宿主重新水合 `modelValue` 时保留光标位置，不再跳到文末。
+- 只读：切只读时收起斜杠面板；AI 结果面板层级降到菜单之下，右键菜单可正常置顶。
+- 多实例：`UePrompt` 的 input id 改为模块级计数，同页两个编辑器不再冲突。
+- 裁切器：右键预取 chunk 失败不再产生未处理的 rejection。
