@@ -15,6 +15,9 @@
 
 :root,
 [data-theme='light'] {
+  /* 让滚动条、文本选中色等原生部件跟随主题；否则深色模式下仍是浅色。 */
+  color-scheme: light;
+
   --ue-primary: #5b5bd6;
   --ue-primary-rgb: 91 91 214;
   --ue-on-primary: #ffffff;
@@ -64,6 +67,8 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
+    color-scheme: dark;
+
     --ue-primary: #c4c0ff;
     --ue-primary-rgb: 196 192 255;
     --ue-on-primary: #23204d;
@@ -94,6 +99,8 @@
 
 /* Explicit theme beats the media query, in both directions. */
 [data-theme='dark'] {
+  color-scheme: dark;
+
   --ue-primary: #c4c0ff;
   --ue-primary-rgb: 196 192 255;
   --ue-on-primary: #23204d;
