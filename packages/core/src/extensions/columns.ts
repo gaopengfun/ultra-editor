@@ -81,7 +81,10 @@ export const ColumnBlock = /*#__PURE__*/ TiptapNode.create<ColumnBlockOptions>({
     return {
       insertColumns:
         (count = 2) =>
-        ({ state, commands }) => {
+        ({ state, commands, editor }) => {
+          // Tiptap 命令层不校验只读；与 uploadImages 一样在入口自检，避免宿主
+          // 在只读文档上调用时静默写入。
+          if (!editor.isEditable) return false;
           const { $from } = state.selection;
           for (let depth = $from.depth; depth > 0; depth--) {
             const name = $from.node(depth).type.name;
