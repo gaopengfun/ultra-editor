@@ -129,6 +129,20 @@ function placeholderWidget(): HTMLElement {
   return element;
 }
 
+/**
+ * 图片是块节点，不能落进代码块（会把代码劈成两半）。光标在代码块里时插到
+ * 代码块之后，与「代码块内粘贴 Markdown 保持字面文本」的语义对齐。
+ */
+function insertionPointFor(view: EditorView, pos: number): number {
+  const size = view.state.doc.content.size;
+  const at = Math.min(Math.max(pos, 0), size);
+  const $pos = view.state.doc.resolve(at);
+  for (let depth = $pos.depth; depth > 0; depth--) {
+    if ($pos.node(depth).type.name === 'codeBlock') return $pos.after(depth);
+  }
+  return at;
+}
+
 /** Where a given placeholder currently sits, or null if it's been removed. */
 function placeholderPos(view: EditorView, id: symbol): number | null {
   const found = uploadKey
@@ -307,6 +321,12 @@ export const ImageUpload = /*#__PURE__*/ Extension.create<ImageUploadOptions>({
             // 已经表达了完整内容；只取图片会把文字静默丢掉。交给默认粘贴。
             if (clipboard?.getData('text/html')) return false;
             event.preventDefault();
+            // 与浏览器粘贴一致：图片替换选中的文字。代码块里的选区不删——
+            // 图片最终会落到代码块之后，删字只会平白丢内容。
+            const { from, to, $from } = view.state.selection;
+            if (from !== to && $from.parent.type.name !== 'codeBlock') {
+              view.dispatch(view.state.tr.deleteSelection());
+            }
             startUploads(view, files, options, view.state.selection.from);
             return true;
           },
@@ -420,6 +440,9 @@ function startUploads(
   const { accepted, max } = filterUploadFiles(files, options, maxSize);
   if (!accepted.length) return;
 
+  // 所有入口（命令 / 粘贴 / 拖放）都在这里统一把代码块内的落点挪到块之后。
+  const at = insertionPointFor(view, pos);
+
   const entries = accepted.map((file, index) => ({
     file,
     id: Symbol('ue-upload'),
@@ -427,7 +450,7 @@ function startUploads(
   }));
   view.dispatch(
     view.state.tr.setMeta(uploadKey, {
-      add: entries.map(({ id, side }) => ({ id, pos, side }))
+      add: entries.map(({ id, side }) => ({ id, pos: at, side }))
     } satisfies PlaceholderMeta)
   );
 
@@ -458,15 +481,15 @@ function startUploads(
   // 这一格放行后才能 flush，文档顺序因此与发起顺序一致（IMG-2）。
   const slots = uploadSlots.get(view) ?? [];
   uploadSlots.set(view, slots);
-  const slot = slots.find((candidate) => candidate.pos === pos) ?? {
-    pos,
+  const slot = slots.find((candidate) => candidate.pos === at) ?? {
+    pos: at,
     anchor: entries[0].id,
     tail: Promise.resolve(),
     pending: 0
   };
   if (!slots.includes(slot)) slots.push(slot);
   // 最新一批的占位符作为锚点：它漂到哪，槽就跟着记到哪。
-  slot.pos = pos;
+  slot.pos = at;
   slot.anchor = entries[0].id;
   slot.pending += 1;
   const run = slot.tail

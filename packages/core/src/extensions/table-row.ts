@@ -25,6 +25,14 @@ const rowResizeKey = /*#__PURE__*/ new PluginKey<RowResizeState>('ueTableRowResi
 type Drag = {
   row: HTMLTableRowElement;
   rowPos: number;
+  /**
+   * 拖拽开始时的行节点。
+   *
+   * 位置会随事务映射漂移；只校验「映射后的位置仍是 tableRow」挡不住「这一行被
+   * 删掉、下一行顶上来」——高度会写到另一行。ProseMirror 的持久结构保证未受
+   * 影响的节点保持同一引用，所以引用相等就是身份校验。
+   */
+  node: ProseMirrorNode;
   startY: number;
   startHeight: number;
 } | null;
@@ -181,11 +189,15 @@ function rowResizingPlugin() {
           if (dragging) endDrag?.();
           const info = rowBorderAt(view, event);
           if (!info) return false;
+          const rowNode = view.state.doc.nodeAt(info.rowPos);
+          /* v8 ignore next -- rowBorderAt 只返回文档里的 tableRow 位置 */
+          if (!rowNode) return false;
           event.preventDefault();
 
           const drag: NonNullable<Drag> = {
             row: info.row,
             rowPos: info.rowPos,
+            node: rowNode,
             startY: event.clientY,
             startHeight: info.row.getBoundingClientRect().height
           };
@@ -211,6 +223,12 @@ function rowResizingPlugin() {
             }
             /* v8 ignore next -- mousedown 会先于任何 move 事件设置 activeRow */
             const rowPos = rowState(view.state).activeRow ?? drag.rowPos;
+            // 被拖的行在拖拽期间被删除/替换：映射后的位置可能落在别的行上，
+            // 预览和提交都不能继续。
+            if (view.state.doc.nodeAt(rowPos) !== drag.node) {
+              endDrag?.();
+              return;
+            }
             view.dispatch(
               view.state.tr.setMeta(rowResizeKey, {
                 activeRow: rowPos,
@@ -268,7 +286,9 @@ function rowResizingPlugin() {
             // 撤销。只 dispatching 预览清除即可。
             if (moved) {
               const node = view.state.doc.nodeAt(rowPos);
-              if (node && node.type.name === 'tableRow') {
+              // 身份必须还是拖拽时的那一行：否则说明它已被删除，高度会写到
+              // 顶替上来的下一行。
+              if (node && node.type.name === 'tableRow' && node === drag.node) {
                 tr = tr.setNodeMarkup(rowPos, undefined, { ...node.attrs, height: heightAt(e) });
               }
             }
