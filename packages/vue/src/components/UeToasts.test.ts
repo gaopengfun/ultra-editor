@@ -19,9 +19,12 @@ function open(toasts: Toast[]) {
 }
 
 describe('UeToasts', () => {
-  it('renders no stack at all while there is nothing to show', () => {
+  it('keeps an empty live region mounted so the first toast is announced', () => {
+    // 容器与第一条消息同时出现时，读屏器常常不播报——live region 必须常驻。
     open([]);
-    expect(stack()).toBeNull();
+    expect(stack()).not.toBeNull();
+    expect(items()).toHaveLength(0);
+    expect(stack()?.getAttribute('role')).toBe('status');
   });
 
   it('teleports the stack to <body> so it escapes the editor element', () => {
@@ -57,12 +60,13 @@ describe('UeToasts', () => {
     ]);
   });
 
-  it('drops the whole stack once the last toast is dismissed', async () => {
+  it('drops the toast items once the last one is dismissed, keeping the region', async () => {
     open([{ id: 1, kind: 'success', message: '完成' }]);
     expect(items()).toHaveLength(1);
 
     await wrapper.setProps({ toasts: [] });
 
-    expect(stack()).toBeNull();
+    expect(items()).toHaveLength(0);
+    expect(stack()).not.toBeNull();
   });
 });

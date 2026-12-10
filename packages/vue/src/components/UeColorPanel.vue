@@ -257,6 +257,7 @@ watch(
         <div
           class="ue-color-area"
           tabindex="0"
+          role="application"
           :style="{ '--ue-color-pure': pure }"
           :aria-label="t('color.area')"
           @mousedown.prevent
