@@ -198,7 +198,14 @@ function serializeInline(node: ProseMirrorNode): string {
     /* v8 ignore next */
     const text = child.text ?? '';
     if (child.marks.some((mark) => mark.type.name === 'code')) {
-      out += codeSpan(text);
+      // 代码段是终端的，但包在它外面的 mark（链接 / 强调）Markdown 表达得了。
+      // 正常编辑路径被 `code.excludes = '_'` 挡住，程序化写入的文档也能往返。
+      let span = codeSpan(text);
+      const link = child.marks.find((mark) => mark.type.name === 'link');
+      if (link) span = applyMark(link, span);
+      out += child.marks
+        .filter((mark) => mark.type.name !== 'code' && mark !== link)
+        .reduce((acc, mark) => wrapKeepingSpaceOutside(mark, acc), span);
       return;
     }
 
@@ -457,8 +464,12 @@ function serializeBlock(node: ProseMirrorNode, depth: number): string | null {
     case 'horizontalRule':
       return '---';
 
-    case 'image':
-      return imageMarkdown(node);
+    case 'image': {
+      // 块级图片可以整体作为链接（`[![alt](src)](href)`）。
+      const image = imageMarkdown(node);
+      const link = node.marks.find((mark) => mark.type.name === 'link');
+      return link ? applyMark(link, image) : image;
+    }
 
     case 'table':
       return serializeTable(node);

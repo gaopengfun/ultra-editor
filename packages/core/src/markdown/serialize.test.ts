@@ -166,6 +166,47 @@ describe('document to markdown', () => {
     expect(toMarkdown('<p><code>`x`</code></p>')).toBe('`` `x` ``');
   });
 
+  it('keeps marks that wrap a code span', () => {
+    // 代码段本身是终端的，但外层的 link / 强调 Markdown 表达得了；程序化写入
+    // 的文档（正常编辑路径被 `code.excludes` 挡住）也要能往返。
+    const code = (marks: NonNullable<JSONContent['marks']>): JSONContent => ({
+      type: 'text',
+      text: 'x',
+      marks
+    });
+    expect(
+      markdownOfInline([
+        code([{ type: 'link', attrs: { href: 'https://x.com' } }, { type: 'code' }])
+      ])
+    ).toBe('[`x`](https://x.com)');
+    expect(markdownOfInline([code([{ type: 'bold' }, { type: 'code' }])])).toBe('**`x`**');
+    expect(markdownOfInline([code([{ type: 'italic' }, { type: 'code' }])])).toBe('*`x`*');
+    expect(markdownToHTML('[`x`](https://x.com)')).toBe(
+      '<p><a href="https://x.com"><code>x</code></a></p>'
+    );
+  });
+
+  it('keeps a link that wraps a block image', () => {
+    const editor = new Editor({
+      element: document.createElement('div'),
+      extensions: createUltraKit(),
+      content: {
+        type: 'doc',
+        content: [
+          {
+            type: 'image',
+            attrs: { src: '/a.png', alt: 'a' },
+            marks: [{ type: 'link', attrs: { href: 'https://x.com' } }]
+          }
+        ]
+      }
+    });
+    const markdown = docToMarkdown(editor.state.doc);
+    editor.destroy();
+
+    expect(markdown).toBe('[![a](/a.png)](https://x.com)');
+  });
+
   it('preserves spaces at the edges of a code span', () => {
     // 解析器会按 CommonMark 去掉两侧各一个空格，所以序列化时必须先补一个，
     // 否则 `" x "` 回来就变成了 `"x"`。
